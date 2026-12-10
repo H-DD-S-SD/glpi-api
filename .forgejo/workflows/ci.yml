@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Source
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://oauth2:${{ github.token }}@forgejo.home.lab/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Dépendances
+        run: |
+          export PATH="/opt/node22/bin:$PATH"
+          npm ci --no-audit --no-fund
+      - name: Typage
+        run: |
+          export PATH="/opt/node22/bin:$PATH"
+          npm run typecheck
+      - name: Tests unitaires
+        run: |
+          export PATH="/opt/node22/bin:$PATH"
+          npm test
+      - name: Build
+        run: |
+          export PATH="/opt/node22/bin:$PATH"
+          npm run build

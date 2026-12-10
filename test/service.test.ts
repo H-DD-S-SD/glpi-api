@@ -1,0 +1,289 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  GlpiService,
+  SolutionApprovalStatus,
+  formatGlpiLocalDate,
+  parseStatusValue,
+  parseTypeValue,
+  type GlpiClient,
+  type RawSearchCriterionNode,
+} from "../src/index.js";
+
+test("parseStatusValue, parseTypeValue and formatGlpiLocalDate handle names, codes and ISO dates", () => {
+  assert.equal(parseStatusValue("new"), 1);
+  assert.equal(parseStatusValue("En cours (attribué)"), 2);
+  assert.equal(parseStatusValue("resolu"), 5);
+  assert.equal(parseStatusValue(4), 4);
+  assert.equal(parseStatusValue("99"), null);
+
+  assert.equal(parseTypeValue("incident"), 1);
+  assert.equal(parseTypeValue("demande"), 2);
+  assert.equal(parseTypeValue(2), 2);
+  assert.equal(parseTypeValue("other"), null);
+
+  assert.equal(formatGlpiLocalDate("2026-04-01 10:20:30"), "2026-04-01 10:20:30");
+  assert.equal(formatGlpiLocalDate("2026-04-01T10:20:30"), "2026-04-01 10:20:30");
+  assert.match(formatGlpiLocalDate("2026-04-01T10:20:30Z"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+});
+
+test("GlpiService normalizes tickets, searchTickets multi-status OR, validations, history and writes", async () => {
+  const capturedSearches: Array<{ itemtype: string; criteria: RawSearchCriterionNode[]; forcedisplay?: number[] }> = [];
+  const capturedAdds: Array<{ itemtype: string; items: Array<Record<string, unknown>> }> = [];
+  const capturedUpdates: Array<{ itemtype: string; id: number; fields: Record<string, unknown> }> = [];
+
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions(itemtype: string) {
+      if (itemtype === "Ticket") {
+        return {
+          "1": { name: "Titre", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "3": { name: "Priorité", field: "priority" },
+          "4": { name: "Demandeur", field: "users_id_recipient" },
+          "5": { name: "Attribué à - Technicien", field: "users_id_assign" },
+          "7": { name: "Catégorie", field: "itilcategories_id" },
+          "8": { name: "Attribué à - Groupe", field: "groups_id_assign" },
+          "10": { name: "Urgence", field: "urgency" },
+          "11": { name: "Impact", field: "impact" },
+          "12": { name: "Statut", field: "status" },
+          "14": { name: "Type", field: "type" },
+          "15": { name: "Date d'ouverture", field: "date" },
+          "19": { name: "Dernière modification", field: "date_mod" },
+          "80": { name: "Entité", field: "entities_id" },
+        };
+      }
+      if (itemtype === "User") {
+        return {
+          "1": { name: "Identifiant", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "5": { name: "Adresses de messagerie", field: "email" },
+          "8": { name: "Actif", field: "is_active" },
+          "9": { name: "Nom de famille", field: "realname" },
+          "34": { name: "Prénom", field: "firstname" },
+          "3": { name: "Lieu", field: "locations_id" },
+        };
+      }
+      return {
+        "1": { name: "Nom", field: "name" },
+        "2": { name: "ID", field: "id" },
+      };
+    },
+    async search(
+      itemtype: string,
+      criteria: RawSearchCriterionNode[],
+      opts?: { forcedisplay?: number[] },
+    ) {
+      capturedSearches.push({ itemtype, criteria, forcedisplay: opts?.forcedisplay });
+      if (itemtype === "Ticket") {
+        return [
+          {
+            "2": 101,
+            "1": "VPN en panne",
+            "12": 2,
+            "14": 1,
+            "3": 4,
+            "10": 4,
+            "11": 3,
+            "7": "Réseau > VPN",
+            "80": "Entité racine",
+            "4": 14,
+            "5": [14],
+            "8": "Support N2",
+            "15": "2026-04-01 09:00:00",
+            "19": "2026-04-01 09:30:00",
+          },
+        ];
+      }
+      if (itemtype === "User") {
+        return [
+          {
+            "2": 14,
+            "1": "rsavouret",
+            "34": "Robin",
+            "9": "SAVOURET",
+            "5": ["robin@example.com"],
+            "3": "Lyon",
+            "8": 1,
+          },
+        ];
+      }
+      return [];
+    },
+    async getItem(itemtype: string, id: number) {
+      if (itemtype === "Ticket" && id === 101) {
+        return {
+          id: 101,
+          name: "VPN en panne",
+          content: "&lt;p&gt;Impossible de se connecter.&lt;/p&gt;",
+          status: 2,
+          type: 1,
+          priority: 4,
+          urgency: 4,
+          impact: 3,
+          global_validation: 1,
+          itilcategories_id: 9,
+          entities_id: 0,
+          locations_id: 0,
+          requesttypes_id: 1,
+          users_id_recipient: 14,
+          users_id_lastupdater: 14,
+          date: "2026-04-01 09:00:00",
+          date_creation: "2026-04-01 09:00:00",
+          date_mod: "2026-04-01 09:30:00",
+          actiontime: 120,
+          is_deleted: 0,
+        };
+      }
+      if (itemtype === "User" && id === 14) {
+        return { id: 14, name: "rsavouret", firstname: "Robin", realname: "SAVOURET", is_active: 1, authtype: 1 };
+      }
+      if (itemtype === "Group" && id === 3) {
+        return { id: 3, name: "Support N2", completename: "IT > Support N2" };
+      }
+      if (itemtype === "ITILCategory" && id === 9) {
+        return { id: 9, name: "VPN", completename: "Réseau > VPN" };
+      }
+      if (itemtype === "Entity" && id === 0) {
+        return { id: 0, name: "Root", completename: "Entité racine" };
+      }
+      if (itemtype === "RequestType" && id === 1) {
+        return { id: 1, name: "Helpdesk" };
+      }
+      throw new Error(`Unexpected getItem ${itemtype}/${id}`);
+    },
+    async getSubItems(itemtype: string, id: number, subitemtype: string) {
+      if (itemtype === "Ticket" && id === 101 && subitemtype === "Ticket_User") {
+        return [
+          { tickets_id: 101, users_id: 14, type: 1 },
+          { tickets_id: 101, users_id: 14, type: 2 },
+        ];
+      }
+      if (itemtype === "Ticket" && id === 101 && subitemtype === "Group_Ticket") {
+        return [{ tickets_id: 101, groups_id: 3, type: 2 }];
+      }
+      if (itemtype === "Ticket" && id === 101 && subitemtype === "TicketValidation") {
+        return [
+          {
+            id: 50,
+            tickets_id: 101,
+            users_id: 14,
+            users_id_validate: 14,
+            status: 2,
+            submission_date: "2026-04-01 09:10:00",
+            comment_submission: "<p>Merci de valider</p>",
+          },
+        ];
+      }
+      if (itemtype === "Ticket" && id === 101 && subitemtype === "Log") {
+        return [
+          {
+            id: 800,
+            date_mod: "2026-04-01 09:15:00",
+            user_name: "rsavouret (14)",
+            linked_action: 0,
+            id_search_option: 12,
+            old_value: "1",
+            new_value: "2",
+          },
+        ];
+      }
+      return [];
+    },
+    async addItem(itemtype: string, items: Array<Record<string, unknown>>) {
+      capturedAdds.push({ itemtype, items });
+      return [{ id: 555 }];
+    },
+    async updateItem(itemtype: string, id: number, fields: Record<string, unknown>) {
+      capturedUpdates.push({ itemtype, id, fields });
+      return { id, updated: true };
+    },
+  } as unknown as GlpiClient;
+
+  const svc = new GlpiService(fakeClient);
+
+  // 1. urgencyLabel fix
+  assert.equal(svc.urgencyLabel(4), "Haute");
+  assert.equal(svc.priorityLabel(4), "Haute");
+
+  // 2. searchTickets uses nested OR for multi-statuses and returns named LLM-friendly keys
+  const tickets = await svc.searchTickets({ statuses: ["assigned", "waiting"], limit: 10 });
+  assert.equal(tickets.length, 1);
+  const t0 = tickets[0]!;
+  assert.equal(t0.id, 101);
+  assert.equal(t0.title, "VPN en panne");
+  assert.deepEqual(t0.status, { id: 2, label: "Affecté" });
+  assert.deepEqual(t0.type, { id: 1, label: "Incident" });
+  assert.equal(t0.requesters[0]?.name, "rsavouret (Robin SAVOURET)");
+  assert.equal(t0.assignees[0]?.id, 14);
+  assert.equal(t0.assigned_groups[0]?.name, "Support N2");
+  // Verify NO numeric keys leaked
+  assert.equal("12" in (t0 as unknown as Record<string, unknown>), false);
+  // Verify nested OR group was passed
+  const statusCriterion = capturedSearches[0]?.criteria[0];
+  assert.ok(statusCriterion && "criteria" in statusCriterion);
+  assert.equal(statusCriterion.criteria.length, 2);
+  assert.equal(statusCriterion.criteria[1]?.link, "OR");
+
+  // 3. getTicket strips HTML and populates requesters/assignees/assigned_groups
+  const ticket = await svc.getTicket(101);
+  assert.equal(ticket.content, "Impossible de se connecter.");
+  assert.equal(ticket.entity?.name, "Entité racine");
+  assert.equal(ticket.category?.name, "Réseau > VPN");
+  assert.equal(ticket.requesters[0]?.name, "rsavouret (Robin SAVOURET)");
+  assert.equal(ticket.assignees[0]?.name, "rsavouret (Robin SAVOURET)");
+  assert.equal(ticket.assigned_groups[0]?.name, "IT > Support N2");
+
+  // 4. getValidations uses TicketValidation and strips HTML
+  const validations = await svc.getValidations(101);
+  assert.equal(validations.length, 1);
+  const v0 = validations[0]!;
+  assert.deepEqual(v0.status, { id: 2, label: "En attente" });
+  assert.equal(v0.comment_submission, "Merci de valider");
+
+  // 5. getHistory decodes linked_action, field option, and enum old/new values
+  const history = await svc.getHistory(101);
+  assert.equal(history.length, 1);
+  const h0 = history[0]!;
+  assert.equal(h0.action.label, "Modification de champ");
+  assert.equal(h0.field?.name, "Statut");
+  assert.equal(h0.old_value, "1 (Nouveau)");
+  assert.equal(h0.new_value, "2 (Affecté)");
+
+  // 6. searchUsers includes email in OR criteria and returns clean structure
+  const users = await svc.searchUsers("robin@example.com");
+  const u0 = users[0]!;
+  assert.equal(u0.email, "robin@example.com");
+  assert.equal(u0.full_name, "Robin SAVOURET");
+  const userCrit = capturedSearches[1]?.criteria[0];
+  assert.ok(userCrit && "criteria" in userCrit);
+  assert.equal(
+    userCrit.criteria.some((c) => !("criteria" in c) && c.field === 5),
+    true,
+  );
+
+  // 7. createTicket maps users_id_requester/users_id_assign -> _users_id_*
+  await svc.createTicket({ name: "Test", content: "Body", users_id_requester: 14, users_id_assign: 14 });
+  const add0 = capturedAdds[0]!;
+  const addItem0 = add0.items[0]!;
+  assert.equal(add0.itemtype, "Ticket");
+  assert.equal(addItem0["_users_id_requester"], 14);
+  assert.equal(addItem0["_users_id_assign"], 14);
+  assert.equal("users_id_requester" in addItem0, false);
+
+  // 8. addSolution passes approval status 2/3 and optionally closes ticket
+  await svc.addSolution(101, "Fix OK", { approvalStatus: SolutionApprovalStatus.APPROVED, closeTicket: true });
+  const add1 = capturedAdds[1]!;
+  const upd0 = capturedUpdates[0]!;
+  assert.equal(add1.itemtype, "ITILSolution");
+  assert.equal(add1.items[0]?.["status"], 3);
+  assert.equal(upd0.itemtype, "Ticket");
+  assert.equal(upd0.fields["status"], 6);
+});

@@ -1,0 +1,45 @@
+{
+  "name": "@pablo/glpi-api",
+  "version": "0.1.0",
+  "description": "Client TypeScript typé et couche de service normalisée pour l'API REST GLPI (10 et 11 v1) : session, cache, recherche dynamique et résolution de libellés.",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test test/**/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "keywords": [
+    "glpi",
+    "api",
+    "client",
+    "wrapper",
+    "itsm",
+    "typescript"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
