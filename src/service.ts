@@ -3,42 +3,62 @@ import { NameResolver, idValues, stripHtml } from "./resolve.js";
 import { SearchFieldMapper, TICKET_FIELD_ALIASES, norm } from "./searchMap.js";
 import {
   AUTH_TYPE_LABELS,
+  CHANGE_STATUS_LABELS,
   IMPACT_LABELS,
   LOG_LINKED_ACTION_LABELS,
   PRIORITY_LABELS,
+  PROBLEM_STATUS_LABELS,
   SOLUTION_STATUS_LABELS,
   SolutionApprovalStatus,
   TASK_STATE_LABELS,
+  TICKET_LINK_TYPE_LABELS,
   TICKET_STATUS_BY_NAME,
   TICKET_STATUS_LABELS,
   TICKET_TYPE_BY_NAME,
   TICKET_TYPE_LABELS,
+  TicketLinkType,
   TicketUserType,
   URGENCY_LABELS,
   VALIDATION_STATUS_LABELS,
+  ValidationStatus,
   type GlpiServiceOptions,
+  type ItilSearchOptions,
   type LabeledCode,
   type NamedRef,
+  type NormalizedAsset,
   type NormalizedAssetInfo,
   type NormalizedAssetSummary,
   type NormalizedCategorySummary,
+  type NormalizedChange,
   type NormalizedComputer,
+  type NormalizedContractSummary,
   type NormalizedDocument,
   type NormalizedEntitySummary,
   type NormalizedFollowup,
   type NormalizedGroup,
   type NormalizedGroupSummary,
   type NormalizedHistoryEntry,
+  type NormalizedInstalledSoftware,
   type NormalizedInstanceInfo,
+  type NormalizedItilSummary,
+  type NormalizedKnowbaseItem,
+  type NormalizedKnowbaseSummary,
+  type NormalizedLocationSummary,
+  type NormalizedProblem,
+  type NormalizedSearchField,
   type NormalizedSolution,
+  type NormalizedSupplierSummary,
   type NormalizedTask,
   type NormalizedTicket,
+  type NormalizedTicketLink,
+  type NormalizedTicketLinkedItem,
   type NormalizedTicketSummary,
   type NormalizedTimelineItem,
   type NormalizedUser,
   type NormalizedUserConsumables,
   type NormalizedUserSummary,
   type NormalizedValidation,
+  type NormalizedWhoAmI,
   type RawSearchCriterionNode,
   type SearchCriterion,
   type SearchLink,
@@ -384,17 +404,35 @@ export class GlpiService {
       const f = await resolveTicketField("impact");
       if (f !== null) nodes.push(this.buildMultiEqualsNode(f, opts.impacts, nextLink()));
     }
-    if (opts.assignedToUserId) {
+    let assignedToUserId = opts.assignedToUserId;
+    let requesterUserId = opts.requesterUserId;
+    let observerUserId = opts.observerUserId;
+
+    if (opts.mine) {
+      const me = await this.getCurrentUserId();
+      if (me === null) {
+        throw new Error("Impossible de déterminer l'utilisateur courant de la session GLPI pour le filtre mine.");
+      }
+      if (opts.mine === "assignee" && !assignedToUserId) assignedToUserId = me;
+      else if (opts.mine === "requester" && !requesterUserId) requesterUserId = me;
+      else if (opts.mine === "observer" && !observerUserId) observerUserId = me;
+    }
+
+    if (assignedToUserId) {
       const f = await resolveTicketField("users_id_assign");
-      if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(opts.assignedToUserId), link: nextLink() });
+      if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(assignedToUserId), link: nextLink() });
     }
     if (opts.assignedToGroupId) {
       const f = await resolveTicketField("groups_id_assign");
       if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(opts.assignedToGroupId), link: nextLink() });
     }
-    if (opts.requesterUserId) {
+    if (requesterUserId) {
       const f = await resolveTicketField("users_id_recipient");
-      if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(opts.requesterUserId), link: nextLink() });
+      if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(requesterUserId), link: nextLink() });
+    }
+    if (observerUserId) {
+      const f = await resolveTicketField("users_id_observer");
+      if (f !== null) nodes.push({ field: f, searchtype: "equals", value: String(observerUserId), link: nextLink() });
     }
     if (opts.categoryId) {
       const f = await resolveTicketField("itilcategories_id");
@@ -800,6 +838,156 @@ export class GlpiService {
         );
       }),
     );
+  }
+
+  async getTicketLinkedItems(ticketId: number): Promise<NormalizedTicketLinkedItem[]> {
+    const rows = await this.client.getSubItems("Ticket", ticketId, "Item_Ticket");
+    return Promise.all(
+      rows.map(async (r) => {
+        const itemtype = strOrNull(r["itemtype"]) ?? "";
+        const itemsId = Number(r["items_id"] ?? 0);
+        let name: string | null = null;
+        let serial: string | null = null;
+        let inventoryNumber: string | null = null;
+        if (itemtype && Number.isInteger(itemsId) && itemsId > 0) {
+          try {
+            const obj = await this.client.getItem(itemtype, itemsId);
+            name = strOrNull(obj["name"] ?? obj["completename"]);
+            serial = strOrNull(obj["serial"]);
+            inventoryNumber = strOrNull(obj["otherserial"]);
+          } catch {
+            name = await this.resolver.label(itemtype, itemsId);
+          }
+        }
+        return this.maybeRaw<NormalizedTicketLinkedItem>(
+          {
+            link_id: Number(r["id"] ?? 0),
+            ticket_id: Number(r["tickets_id"] ?? ticketId),
+            itemtype,
+            items_id: itemsId,
+            name,
+            serial,
+            inventory_number: inventoryNumber,
+          },
+          r,
+        );
+      }),
+    );
+  }
+
+  async getTicketLinks(ticketId: number): Promise<NormalizedTicketLink[]> {
+    const rows = await this.client.getSubItems("Ticket", ticketId, "Ticket_Ticket");
+    return Promise.all(
+      rows.map(async (r) => {
+        const t1 = Number(r["tickets_id_1"] ?? 0);
+        const t2 = Number(r["tickets_id_2"] ?? 0);
+        const linkedTicketId = t1 === ticketId ? t2 : t1;
+        let linkedTitle: string | null = null;
+        let linkedStatus: LabeledCode | null = null;
+        if (Number.isInteger(linkedTicketId) && linkedTicketId > 0) {
+          try {
+            const target = await this.client.getItem("Ticket", linkedTicketId);
+            linkedTitle = strOrNull(target["name"]);
+            linkedStatus = labeled(target["status"], TICKET_STATUS_LABELS);
+          } catch {
+            /* best effort */
+          }
+        }
+        return this.maybeRaw<NormalizedTicketLink>(
+          {
+            link_id: Number(r["id"] ?? 0),
+            ticket_id: ticketId,
+            linked_ticket_id: linkedTicketId,
+            link_type: labeledRequired(r["link"], TICKET_LINK_TYPE_LABELS, TicketLinkType.LINK),
+            linked_ticket_title: linkedTitle,
+            linked_ticket_status: linkedStatus,
+          },
+          r,
+        );
+      }),
+    );
+  }
+
+  private async getCurrentUserId(): Promise<number | null> {
+    const raw = await this.client.getFullSession();
+    const session = (raw["session"] as Record<string, unknown> | undefined) ?? raw;
+    const n = Number(session["glpiID"]);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }
+
+  /** Identité de l'utilisateur GLPI authentifié par la session courante (multi-utilisateur). */
+  async whoami(): Promise<NormalizedWhoAmI> {
+    const raw = await this.client.getFullSession();
+    const session = (raw["session"] as Record<string, unknown> | undefined) ?? raw;
+
+    let profiles: Array<{ id: number; name: string }> = [];
+    let entities: Array<{ id: number; name: string }> = [];
+    try {
+      const pRaw = await this.client.getMyProfiles();
+      const list = (pRaw["myprofiles"] as Array<Record<string, unknown>> | undefined) ?? [];
+      profiles = list.map((p) => ({ id: Number(p["id"] ?? 0), name: String(p["name"] ?? "") }));
+    } catch {
+      /* best effort */
+    }
+    try {
+      const eRaw = await this.client.getMyEntities();
+      const list = (eRaw["myentities"] as Array<Record<string, unknown>> | undefined) ?? [];
+      entities = list.map((e) => ({ id: Number(e["id"] ?? 0), name: String(e["name"] ?? "") }));
+    } catch {
+      /* best effort */
+    }
+
+    const activeProfile = (session["glpiactiveprofile"] as Record<string, unknown> | undefined) ?? {};
+    const entityNameMap = new Map(entities.map((e) => [e.id, e.name]));
+    const defaultEntityId =
+      session["glpidefault_entity"] !== undefined && session["glpidefault_entity"] !== null
+        ? Number(session["glpidefault_entity"])
+        : null;
+    const defaultEntity: NamedRef | null =
+      defaultEntityId !== null && Number.isFinite(defaultEntityId)
+        ? {
+            id: defaultEntityId,
+            name:
+              entityNameMap.get(defaultEntityId) ??
+              (await this.resolver.label("Entity", defaultEntityId)) ??
+              `#${defaultEntityId}`,
+          }
+        : null;
+
+    const rawActiveEntities = Array.isArray(session["glpiactiveentities"])
+      ? (session["glpiactiveentities"] as unknown[])
+      : [];
+    const activeEntities: NamedRef[] = await Promise.all(
+      rawActiveEntities
+        .map((e) => Number(e))
+        .filter((n) => Number.isFinite(n))
+        .map(async (id) => ({
+          id,
+          name: entityNameMap.get(id) ?? (await this.resolver.label("Entity", id)) ?? `#${id}`,
+        })),
+    );
+
+    const firstname = strOrNull(session["glpifirstname"]);
+    const realname = strOrNull(session["glpirealname"]);
+
+    return {
+      user_id: session["glpiID"] !== undefined && session["glpiID"] !== null ? Number(session["glpiID"]) : null,
+      login: strOrNull(session["glpiname"]),
+      firstname,
+      realname,
+      full_name: fullNameOf(firstname, realname),
+      auth_type: labeled(session["glpiauthtype"], AUTH_TYPE_LABELS),
+      default_entity: defaultEntity,
+      active_profile: {
+        id: activeProfile["id"] !== undefined && activeProfile["id"] !== null ? Number(activeProfile["id"]) : null,
+        name: strOrNull(activeProfile["name"]),
+        interface: strOrNull(activeProfile["interface"]),
+      },
+      active_entities: activeEntities,
+      profiles,
+      entities,
+      server_time: strOrNull(session["glpi_currenttime"]),
+    };
   }
 
   // ===================== UTILISATEURS / GROUPES / ENTITÉS / CATÉGORIES =====================
@@ -1279,6 +1467,572 @@ export class GlpiService {
       },
       raw,
     );
+  }
+
+  /** Lecture normalisée générique pour tout type d'actif GLPI (Computer, Monitor, Printer, NetworkEquipment, Phone, Peripheral, Software, Rack...). */
+  async getAsset(itemtype: string, id: number): Promise<NormalizedAsset> {
+    const raw = await this.client.getItem(itemtype, id);
+    const lc = itemtype.toLowerCase();
+    const typeField = `${lc}types_id`;
+    const modelField = `${lc}models_id`;
+    const typeItemtype = `${itemtype}Type`;
+    const modelItemtype = `${itemtype}Model`;
+
+    const [
+      status,
+      type,
+      manufacturer,
+      model,
+      user,
+      tech,
+      group,
+      groupTech,
+      location,
+      entity,
+    ] = await Promise.all([
+      this.resolver.resolveRef("State", raw["states_id"]),
+      raw[typeField] !== undefined ? this.resolver.resolveRef(typeItemtype, raw[typeField]) : Promise.resolve(null),
+      this.resolver.resolveRef("Manufacturer", raw["manufacturers_id"]),
+      raw[modelField] !== undefined ? this.resolver.resolveRef(modelItemtype, raw[modelField]) : Promise.resolve(null),
+      this.resolver.resolveRef("User", raw["users_id"]),
+      this.resolver.resolveRef("User", raw["users_id_tech"]),
+      this.resolver.resolveRef("Group", raw["groups_id"]),
+      this.resolver.resolveRef("Group", raw["groups_id_tech"]),
+      this.resolver.resolveRef("Location", raw["locations_id"]),
+      this.resolver.resolveRef("Entity", raw["entities_id"]),
+    ]);
+
+    return this.maybeRaw<NormalizedAsset>(
+      {
+        id: Number(raw["id"] ?? id),
+        itemtype,
+        name: strOrNull(raw["name"]) ?? "",
+        serial: strOrNull(raw["serial"]),
+        inventory_number: strOrNull(raw["otherserial"]),
+        status,
+        type,
+        manufacturer,
+        model,
+        user,
+        tech_in_charge: tech,
+        group,
+        group_tech: groupTech,
+        location,
+        entity,
+        comment: strOrNull(raw["comment"]),
+        updated_at: strOrNull(raw["date_mod"]),
+        is_deleted: boolFlag(raw["is_deleted"]),
+      },
+      raw,
+    );
+  }
+
+  /** Liste les logiciels installés sur un poste (`Computer/{id}/Item_SoftwareVersion`). */
+  async getComputerSoftware(computerId: number, limit?: number): Promise<NormalizedInstalledSoftware[]> {
+    const max = this.clampLimit(limit);
+    const rows = await this.client.getSubItems("Computer", computerId, "Item_SoftwareVersion", {
+      range: `0-${max - 1}`,
+    });
+    return Promise.all(
+      rows.slice(0, max).map(async (r) => {
+        const versionId = Number(r["softwareversions_id"] ?? 0);
+        let versionName: string | null = null;
+        let softwareId: number | null = null;
+        let softwareName: string | null = null;
+        let manufacturer: NamedRef | null = null;
+
+        if (Number.isInteger(versionId) && versionId > 0) {
+          try {
+            const ver = await this.client.getItem("SoftwareVersion", versionId);
+            versionName = strOrNull(ver["name"]);
+            const sid = Number(ver["softwares_id"] ?? 0);
+            if (Number.isInteger(sid) && sid > 0) {
+              softwareId = sid;
+              const sw = await this.client.getItem("Software", sid).catch(() => null);
+              if (sw) {
+                softwareName = strOrNull(sw["name"]);
+                manufacturer = await this.resolver.resolveRef("Manufacturer", sw["manufacturers_id"]);
+              } else {
+                softwareName = await this.resolver.label("Software", sid);
+              }
+            }
+          } catch {
+            /* best effort */
+          }
+        }
+
+        return this.maybeRaw<NormalizedInstalledSoftware>(
+          {
+            link_id: Number(r["id"] ?? 0),
+            software_version_id: versionId,
+            version_name: versionName,
+            software_id: softwareId,
+            software_name: softwareName,
+            manufacturer,
+            date_install: strOrNull(r["date_install"]),
+            is_dynamic: boolFlag(r["is_dynamic"]),
+          },
+          r,
+        );
+      }),
+    );
+  }
+
+  // ===================== BASE DE CONNAISSANCES (KB) =====================
+
+  async searchKnowbase(
+    opts: { query?: string; faqOnly?: boolean; limit?: number } = {},
+  ): Promise<NormalizedKnowbaseSummary[]> {
+    const [idCol, subjectCol, answerCol, faqCol, viewsCol, catCol, authorCol, modCol, createCol] =
+      await Promise.all([
+        this.fields.resolveFieldId("KnowbaseItem", "id"),
+        this.fields.resolveFirst("KnowbaseItem", ["name", "Sujet", "Subject", 1]),
+        this.fields.resolveFirst("KnowbaseItem", ["answer", "Contenu", "Content", 7]),
+        this.fields.resolveFirst("KnowbaseItem", ["is_faq", "Article de la FAQ", 8]),
+        this.fields.resolveFirst("KnowbaseItem", ["view", "Vues", "Views", 9]),
+        this.fields.resolveFirst("KnowbaseItem", ["Catégorie", "Category", 79]),
+        this.fields.resolveFirst("KnowbaseItem", ["Utilisateur", "User", 70]),
+        this.fields.resolveFieldId("KnowbaseItem", "date_mod"),
+        this.fields.resolveFieldId("KnowbaseItem", "date_creation"),
+      ]);
+
+    const nodes: RawSearchCriterionNode[] = [];
+    if (opts.query) {
+      const searchFields = [subjectCol, answerCol].filter((n): n is number => n !== null);
+      if (searchFields.length > 0) {
+        nodes.push({
+          criteria: searchFields.map((f, idx) => ({
+            field: f,
+            searchtype: "contains",
+            value: opts.query!,
+            link: idx > 0 ? "OR" : undefined,
+          })),
+        });
+      }
+    }
+    if (opts.faqOnly && faqCol !== null) {
+      nodes.push({
+        field: faqCol,
+        searchtype: "equals",
+        value: "1",
+        link: nodes.length > 0 ? "AND" : undefined,
+      });
+    }
+
+    const forcedisplay = [idCol, subjectCol, faqCol, viewsCol, catCol, authorCol, modCol, createCol].filter(
+      (n): n is number => n !== null,
+    );
+    const rows = await this.client.search("KnowbaseItem", nodes, {
+      forcedisplay,
+      range: `0-${this.clampLimit(opts.limit) - 1}`,
+      sort: modCol ?? undefined,
+      order: "DESC",
+    });
+
+    return rows.map((row) => {
+      const idVal = Number(this.col(row, idCol, "id") ?? row["2"] ?? 0);
+      const viewsRaw = this.col(row, viewsCol, "view");
+      const viewsNum = viewsRaw !== undefined && viewsRaw !== null && viewsRaw !== "" ? Number(viewsRaw) : null;
+      return this.maybeRaw<NormalizedKnowbaseSummary>(
+        {
+          id: Number.isFinite(idVal) ? idVal : 0,
+          subject: strOrNull(this.col(row, subjectCol, "name")) ?? "",
+          is_faq: boolOrNull(this.col(row, faqCol, "is_faq")),
+          views: viewsNum !== null && Number.isFinite(viewsNum) ? viewsNum : null,
+          category: strOrNull(this.col(row, catCol, "category")),
+          author: strOrNull(this.col(row, authorCol, "user")),
+          updated_at: strOrNull(this.col(row, modCol, "date_mod")),
+          created_at: strOrNull(this.col(row, createCol, "date_creation")),
+        },
+        row,
+      );
+    });
+  }
+
+  async getKnowbaseItem(id: number): Promise<NormalizedKnowbaseItem> {
+    const raw = await this.client.getItem("KnowbaseItem", id);
+    const author = await this.resolver.resolveRef("User", raw["users_id"]);
+    return this.maybeRaw<NormalizedKnowbaseItem>(
+      {
+        id: Number(raw["id"] ?? id),
+        subject: strOrNull(raw["name"]) ?? "",
+        answer: this.formatContent(raw["answer"]),
+        is_faq: boolFlag(raw["is_faq"]),
+        views: Number(raw["view"] ?? 0) || 0,
+        author,
+        begin_date: strOrNull(raw["begin_date"]),
+        end_date: strOrNull(raw["end_date"]),
+        created_at: strOrNull(raw["date_creation"]),
+        updated_at: strOrNull(raw["date_mod"]),
+      },
+      raw,
+    );
+  }
+
+  // ===================== PROBLÈMES & CHANGEMENTS ITIL =====================
+
+  private async searchItil(
+    itemtype: "Problem" | "Change",
+    statusLabels: Record<number, string>,
+    opts: ItilSearchOptions = {},
+  ): Promise<NormalizedItilSummary[]> {
+    const [idCol, nameCol, statusCol, priorityCol, urgencyCol, impactCol, catCol, entityCol, dateCol, modCol] =
+      await Promise.all([
+        this.fields.resolveFirst(itemtype, ["id", 2]),
+        this.fields.resolveFirst(itemtype, ["name", "Titre", "Title", 1]),
+        this.fields.resolveFirst(itemtype, ["status", "Statut", "Status", 12]),
+        this.fields.resolveFirst(itemtype, ["priority", "Priorité", "Priority", 3]),
+        this.fields.resolveFirst(itemtype, ["urgency", "Urgence", "Urgency", 10]),
+        this.fields.resolveFirst(itemtype, ["impact", "Impact", 11]),
+        this.fields.resolveFirst(itemtype, ["Catégorie", "Category", "itilcategories_id", 7]),
+        this.fields.resolveFirst(itemtype, ["Entité", "Entity", "entities_id", 80]),
+        this.fields.resolveFirst(itemtype, ["date", "Date d'ouverture", "Opening date", 15]),
+        this.fields.resolveFirst(itemtype, ["date_mod", "Dernière modification", "Last update", 19]),
+      ]);
+
+    const nodes: RawSearchCriterionNode[] = [];
+    const nextLink = (): SearchLink | undefined => (nodes.length > 0 ? "AND" : undefined);
+
+    if (opts.query && nameCol !== null) {
+      nodes.push({ field: nameCol, searchtype: "contains", value: opts.query, link: nextLink() });
+    }
+    if (opts.statuses?.length && statusCol !== null) {
+      const codes = opts.statuses
+        .map((s) => (typeof s === "number" ? s : /^\d+$/.test(s.trim()) ? Number(s.trim()) : parseStatusValue(s)))
+        .filter((n): n is number => n !== null && Number.isInteger(n));
+      if (codes.length > 0) nodes.push(this.buildMultiEqualsNode(statusCol, codes, nextLink()));
+    }
+    if (opts.priorities?.length && priorityCol !== null) {
+      nodes.push(this.buildMultiEqualsNode(priorityCol, opts.priorities, nextLink()));
+    }
+    if (opts.urgencies?.length && urgencyCol !== null) {
+      nodes.push(this.buildMultiEqualsNode(urgencyCol, opts.urgencies, nextLink()));
+    }
+    if (opts.impacts?.length && impactCol !== null) {
+      nodes.push(this.buildMultiEqualsNode(impactCol, opts.impacts, nextLink()));
+    }
+    if (opts.entityId !== undefined && entityCol !== null) {
+      nodes.push({ field: entityCol, searchtype: "under", value: String(opts.entityId), link: nextLink() });
+    }
+    if (opts.dateFrom && dateCol !== null) {
+      nodes.push({ field: dateCol, searchtype: "morethan", value: formatGlpiLocalDate(opts.dateFrom), link: nextLink() });
+    }
+    if (opts.dateTo && dateCol !== null) {
+      nodes.push({ field: dateCol, searchtype: "lessthan", value: formatGlpiLocalDate(opts.dateTo), link: nextLink() });
+    }
+
+    const forcedisplay = [
+      idCol,
+      nameCol,
+      statusCol,
+      priorityCol,
+      urgencyCol,
+      impactCol,
+      catCol,
+      entityCol,
+      dateCol,
+      modCol,
+    ].filter((n): n is number => n !== null);
+    const sortId = opts.sort ? await this.fields.resolveFieldId(itemtype, opts.sort) : modCol;
+    const rows = await this.client.search(itemtype, nodes, {
+      forcedisplay,
+      range: `0-${this.clampLimit(opts.limit) - 1}`,
+      sort: sortId ?? undefined,
+      order: opts.order ?? "DESC",
+    });
+
+    const enrich = opts.enrich !== false;
+    return Promise.all(
+      rows.map(async (row) => {
+        const [category, entity] = await Promise.all([
+          this.resolveSearchRef("ITILCategory", this.col(row, catCol, "itilcategories_id"), enrich),
+          this.resolveSearchRef("Entity", this.col(row, entityCol, "entities_id"), enrich),
+        ]);
+        const idVal = Number(this.col(row, idCol, "id") ?? row["2"] ?? 0);
+        return this.maybeRaw<NormalizedItilSummary>(
+          {
+            id: Number.isFinite(idVal) ? idVal : 0,
+            itemtype,
+            title: strOrNull(this.col(row, nameCol, "name")) ?? "",
+            status: labeled(this.col(row, statusCol, "status"), statusLabels),
+            priority: labeled(this.col(row, priorityCol, "priority"), PRIORITY_LABELS),
+            urgency: labeled(this.col(row, urgencyCol, "urgency"), URGENCY_LABELS),
+            impact: labeled(this.col(row, impactCol, "impact"), IMPACT_LABELS),
+            category,
+            entity,
+            opened_at: strOrNull(this.col(row, dateCol, "date")),
+            updated_at: strOrNull(this.col(row, modCol, "date_mod")),
+          },
+          row,
+        );
+      }),
+    );
+  }
+
+  searchProblems(opts: ItilSearchOptions = {}): Promise<NormalizedItilSummary[]> {
+    return this.searchItil("Problem", PROBLEM_STATUS_LABELS, opts);
+  }
+
+  async getProblem(id: number): Promise<NormalizedProblem> {
+    const raw = await this.client.getItem("Problem", id);
+    const [category, entity, recipient, lastUpdater] = await Promise.all([
+      this.resolver.resolveRef("ITILCategory", raw["itilcategories_id"]),
+      this.resolver.resolveRef("Entity", raw["entities_id"]),
+      this.resolver.resolveRef("User", raw["users_id_recipient"]),
+      this.resolver.resolveRef("User", raw["users_id_lastupdater"]),
+    ]);
+    return this.maybeRaw<NormalizedProblem>(
+      {
+        id: Number(raw["id"] ?? id),
+        title: strOrNull(raw["name"]) ?? "",
+        content: this.formatContent(raw["content"]),
+        status: labeledRequired(raw["status"], PROBLEM_STATUS_LABELS, 1),
+        priority: labeledRequired(raw["priority"], PRIORITY_LABELS, 3),
+        urgency: labeledRequired(raw["urgency"], URGENCY_LABELS, 3),
+        impact: labeledRequired(raw["impact"], IMPACT_LABELS, 3),
+        impact_content: this.formatContent(raw["impactcontent"]),
+        cause_content: this.formatContent(raw["causecontent"]),
+        symptom_content: this.formatContent(raw["symptomcontent"]),
+        category,
+        entity,
+        recipient,
+        last_updater: lastUpdater,
+        opened_at: strOrNull(raw["date"]),
+        solved_at: strOrNull(raw["solvedate"]),
+        closed_at: strOrNull(raw["closedate"]),
+        updated_at: strOrNull(raw["date_mod"]),
+        is_deleted: boolFlag(raw["is_deleted"]),
+      },
+      raw,
+    );
+  }
+
+  searchChanges(opts: ItilSearchOptions = {}): Promise<NormalizedItilSummary[]> {
+    return this.searchItil("Change", CHANGE_STATUS_LABELS, opts);
+  }
+
+  async getChange(id: number): Promise<NormalizedChange> {
+    const raw = await this.client.getItem("Change", id);
+    const [category, entity, recipient, lastUpdater] = await Promise.all([
+      this.resolver.resolveRef("ITILCategory", raw["itilcategories_id"]),
+      this.resolver.resolveRef("Entity", raw["entities_id"]),
+      this.resolver.resolveRef("User", raw["users_id_recipient"]),
+      this.resolver.resolveRef("User", raw["users_id_lastupdater"]),
+    ]);
+    return this.maybeRaw<NormalizedChange>(
+      {
+        id: Number(raw["id"] ?? id),
+        title: strOrNull(raw["name"]) ?? "",
+        content: this.formatContent(raw["content"]),
+        status: labeledRequired(raw["status"], CHANGE_STATUS_LABELS, 1),
+        priority: labeledRequired(raw["priority"], PRIORITY_LABELS, 3),
+        urgency: labeledRequired(raw["urgency"], URGENCY_LABELS, 3),
+        impact: labeledRequired(raw["impact"], IMPACT_LABELS, 3),
+        global_validation: labeledRequired(raw["global_validation"], VALIDATION_STATUS_LABELS, 1),
+        impact_content: this.formatContent(raw["impactcontent"]),
+        control_list_content: this.formatContent(raw["controlistcontent"]),
+        rollout_plan_content: this.formatContent(raw["rolloutplancontent"]),
+        backout_plan_content: this.formatContent(raw["backoutplancontent"]),
+        checklist_content: this.formatContent(raw["checklistcontent"]),
+        category,
+        entity,
+        recipient,
+        last_updater: lastUpdater,
+        opened_at: strOrNull(raw["date"]),
+        solved_at: strOrNull(raw["solvedate"]),
+        closed_at: strOrNull(raw["closedate"]),
+        updated_at: strOrNull(raw["date_mod"]),
+        is_deleted: boolFlag(raw["is_deleted"]),
+      },
+      raw,
+    );
+  }
+
+  // ===================== RÉFÉRENTIELS COMPLÉMENTAIRES =====================
+
+  async searchLocations(query?: string, limit?: number): Promise<NormalizedLocationSummary[]> {
+    const [idCol, nameCol, completeCol, parentCol, entityCol, buildingCol, roomCol, townCol, postcodeCol, commentCol] =
+      await Promise.all([
+        this.fields.resolveFieldId("Location", "id"),
+        this.fields.resolveFieldId("Location", "name"),
+        this.fields.resolveFieldId("Location", "completename"),
+        this.fields.resolveFirst("Location", ["Père", "Parent", 13]),
+        this.fields.resolveFirst("Location", ["Entité", "Entity", 80]),
+        this.fields.resolveFieldId("Location", "building"),
+        this.fields.resolveFieldId("Location", "room"),
+        this.fields.resolveFieldId("Location", "town"),
+        this.fields.resolveFieldId("Location", "postcode"),
+        this.fields.resolveFieldId("Location", "comment"),
+      ]);
+
+    const nodes: RawSearchCriterionNode[] = [];
+    if (query) {
+      const f = completeCol ?? nameCol;
+      if (f !== null) nodes.push({ field: f, searchtype: "contains", value: query });
+    }
+    const forcedisplay = [
+      idCol,
+      completeCol,
+      nameCol,
+      parentCol,
+      entityCol,
+      buildingCol,
+      roomCol,
+      townCol,
+      postcodeCol,
+      commentCol,
+    ].filter((n): n is number => n !== null);
+    const rows = await this.client.search("Location", nodes, {
+      forcedisplay,
+      range: `0-${this.clampLimit(limit) - 1}`,
+    });
+
+    return rows.map((row) => {
+      const complete = strOrNull(this.col(row, completeCol, "completename"));
+      const name = strOrNull(this.col(row, nameCol, "name")) ?? complete ?? "";
+      const idVal = Number(this.col(row, idCol, "id") ?? row["2"] ?? 0);
+      return this.maybeRaw<NormalizedLocationSummary>(
+        {
+          id: Number.isFinite(idVal) ? idVal : 0,
+          name,
+          complete_name: complete,
+          parent: strOrNull(this.col(row, parentCol, "parent")),
+          entity: strOrNull(this.col(row, entityCol, "entity")),
+          building: strOrNull(this.col(row, buildingCol, "building")),
+          room: strOrNull(this.col(row, roomCol, "room")),
+          town: strOrNull(this.col(row, townCol, "town")),
+          postcode: strOrNull(this.col(row, postcodeCol, "postcode")),
+          comment: strOrNull(this.col(row, commentCol, "comment")),
+        },
+        row,
+      );
+    });
+  }
+
+  async searchSuppliers(query?: string, limit?: number): Promise<NormalizedSupplierSummary[]> {
+    const [idCol, nameCol, typeCol, emailCol, phoneCol, webCol, townCol, countryCol] = await Promise.all([
+      this.fields.resolveFieldId("Supplier", "id"),
+      this.fields.resolveFieldId("Supplier", "name"),
+      this.fields.resolveFirst("Supplier", ["Type de tiers", "Third party type", "Supplier type", 9]),
+      this.fields.resolveFieldId("Supplier", "email"),
+      this.fields.resolveFieldId("Supplier", "phonenumber"),
+      this.fields.resolveFieldId("Supplier", "website"),
+      this.fields.resolveFieldId("Supplier", "town"),
+      this.fields.resolveFieldId("Supplier", "country"),
+    ]);
+
+    const nodes: RawSearchCriterionNode[] = [];
+    if (query && nameCol !== null) {
+      nodes.push({ field: nameCol, searchtype: "contains", value: query });
+    }
+    const forcedisplay = [idCol, nameCol, typeCol, emailCol, phoneCol, webCol, townCol, countryCol].filter(
+      (n): n is number => n !== null,
+    );
+    const rows = await this.client.search("Supplier", nodes, {
+      forcedisplay,
+      range: `0-${this.clampLimit(limit) - 1}`,
+    });
+
+    return rows.map((row) => {
+      const idVal = Number(this.col(row, idCol, "id") ?? row["2"] ?? 0);
+      return this.maybeRaw<NormalizedSupplierSummary>(
+        {
+          id: Number.isFinite(idVal) ? idVal : 0,
+          name: strOrNull(this.col(row, nameCol, "name")) ?? "",
+          supplier_type: strOrNull(this.col(row, typeCol, "supplier_type")),
+          email: strOrNull(this.col(row, emailCol, "email")),
+          phone: strOrNull(this.col(row, phoneCol, "phonenumber")),
+          website: strOrNull(this.col(row, webCol, "website")),
+          town: strOrNull(this.col(row, townCol, "town")),
+          country: strOrNull(this.col(row, countryCol, "country")),
+        },
+        row,
+      );
+    });
+  }
+
+  async searchContracts(query?: string, limit?: number): Promise<NormalizedContractSummary[]> {
+    const [idCol, nameCol, numCol, typeCol, beginCol, durationCol, entityCol, commentCol] = await Promise.all([
+      this.fields.resolveFieldId("Contract", "id"),
+      this.fields.resolveFieldId("Contract", "name"),
+      this.fields.resolveFieldId("Contract", "num"),
+      this.fields.resolveFirst("Contract", ["Type de contrat", "Contract type", 4]),
+      this.fields.resolveFieldId("Contract", "begin_date"),
+      this.fields.resolveFieldId("Contract", "duration"),
+      this.fields.resolveFirst("Contract", ["Entité", "Entity", 80]),
+      this.fields.resolveFieldId("Contract", "comment"),
+    ]);
+
+    const nodes: RawSearchCriterionNode[] = [];
+    if (query) {
+      const searchFields = [nameCol, numCol].filter((n): n is number => n !== null);
+      if (searchFields.length > 0) {
+        nodes.push({
+          criteria: searchFields.map((f, idx) => ({
+            field: f,
+            searchtype: "contains",
+            value: query,
+            link: idx > 0 ? "OR" : undefined,
+          })),
+        });
+      }
+    }
+    const forcedisplay = [idCol, nameCol, numCol, typeCol, beginCol, durationCol, entityCol, commentCol].filter(
+      (n): n is number => n !== null,
+    );
+    const rows = await this.client.search("Contract", nodes, {
+      forcedisplay,
+      range: `0-${this.clampLimit(limit) - 1}`,
+    });
+
+    return rows.map((row) => {
+      const idVal = Number(this.col(row, idCol, "id") ?? row["2"] ?? 0);
+      const durRaw = this.col(row, durationCol, "duration");
+      const durNum = durRaw !== undefined && durRaw !== null && durRaw !== "" ? Number(durRaw) : null;
+      return this.maybeRaw<NormalizedContractSummary>(
+        {
+          id: Number.isFinite(idVal) ? idVal : 0,
+          name: strOrNull(this.col(row, nameCol, "name")) ?? "",
+          num: strOrNull(this.col(row, numCol, "num")),
+          contract_type: strOrNull(this.col(row, typeCol, "contract_type")),
+          begin_date: strOrNull(this.col(row, beginCol, "begin_date")),
+          duration_months: durNum !== null && Number.isFinite(durNum) ? durNum : null,
+          entity: strOrNull(this.col(row, entityCol, "entity")),
+          comment: strOrNull(this.col(row, commentCol, "comment")),
+        },
+        row,
+      );
+    });
+  }
+
+  /** Liste les options/champs de recherche disponibles sur n'importe quel itemtype GLPI. */
+  async getSearchOptions(
+    itemtype: string,
+    query?: string,
+    limit?: number,
+  ): Promise<NormalizedSearchField[]> {
+    const all = await this.fields.listOptions(itemtype);
+    const needle = query ? norm(query) : "";
+    const filtered = all
+      .filter((o) => {
+        if (!needle) return true;
+        return (
+          (o.name && norm(o.name).includes(needle)) ||
+          (o.field && norm(o.field).includes(needle)) ||
+          (o.uid && norm(o.uid).includes(needle)) ||
+          String(o.id) === query?.trim()
+        );
+      })
+      .sort((a, b) => a.id - b.id);
+    const max = limit !== undefined ? this.clampLimit(limit) : Math.min(filtered.length, 100);
+    return filtered.slice(0, max).map((o) => ({
+      id: o.id,
+      name: o.name ?? o.field ?? `#${o.id}`,
+      field: o.field ?? null,
+      uid: o.uid ?? null,
+      table: o.table ?? null,
+      datatype: o.datatype ?? null,
+    }));
   }
 
   async getAssetInfo(query: string): Promise<NormalizedAssetInfo> {
@@ -1855,6 +2609,165 @@ export class GlpiService {
     return this.client.addItem("Group_Ticket", items);
   }
 
+  updateFollowup(
+    followupId: number,
+    fields: { content?: string; is_private?: boolean },
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {};
+    if (fields.content !== undefined) payload["content"] = fields.content;
+    if (fields.is_private !== undefined) payload["is_private"] = fields.is_private ? 1 : 0;
+    return this.client.updateItem("ITILFollowup", followupId, payload);
+  }
+
+  updateTask(
+    taskId: number,
+    fields: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return this.client.updateItem("TicketTask", taskId, fields);
+  }
+
+  addValidation(
+    ticketId: number,
+    validatorUserId: number,
+    commentSubmission = "",
+  ): Promise<Array<{ id: number; message?: string }>> {
+    return this.client.addItem("TicketValidation", [
+      {
+        tickets_id: ticketId,
+        users_id_validate: validatorUserId,
+        comment_submission: commentSubmission,
+      },
+    ]);
+  }
+
+  updateValidation(
+    validationId: number,
+    status: ValidationStatus,
+    commentValidation = "",
+  ): Promise<Record<string, unknown>> {
+    return this.client.updateItem("TicketValidation", validationId, {
+      status,
+      comment_validation: commentValidation,
+    });
+  }
+
+  linkTicketItem(
+    ticketId: number,
+    itemtype: string,
+    itemsId: number,
+  ): Promise<Array<{ id: number; message?: string }>> {
+    return this.client.addItem("Item_Ticket", [
+      {
+        tickets_id: ticketId,
+        itemtype,
+        items_id: itemsId,
+      },
+    ]);
+  }
+
+  unlinkTicketItem(linkId: number): Promise<unknown> {
+    return this.client.deleteItem("Item_Ticket", linkId, true);
+  }
+
+  linkTickets(
+    ticketId1: number,
+    ticketId2: number,
+    linkType: TicketLinkType = TicketLinkType.LINK,
+  ): Promise<Array<{ id: number; message?: string }>> {
+    return this.client.addItem("Ticket_Ticket", [
+      {
+        tickets_id_1: ticketId1,
+        tickets_id_2: ticketId2,
+        link: linkType,
+      },
+    ]);
+  }
+
+  async uploadTicketDocument(
+    ticketId: number,
+    opts: { filename: string; contentBase64: string; name?: string; mimeType?: string },
+  ): Promise<{ document_id: number; link_id: number | null; filename: string }> {
+    const content = Buffer.from(opts.contentBase64, "base64");
+    const docName = (opts.name ?? opts.filename).trim() || opts.filename;
+    const uploaded = await this.client.uploadDocument(
+      docName,
+      opts.filename,
+      content,
+      opts.mimeType ?? "application/octet-stream",
+    );
+    let linkId: number | null = null;
+    if (uploaded.id > 0) {
+      const linked = await this.client.addItem("Document_Item", [
+        {
+          documents_id: uploaded.id,
+          itemtype: "Ticket",
+          items_id: ticketId,
+        },
+      ]);
+      const firstId = Number(linked[0]?.id ?? 0);
+      linkId = Number.isInteger(firstId) && firstId > 0 ? firstId : null;
+    }
+    return {
+      document_id: uploaded.id,
+      link_id: linkId,
+      filename: opts.filename,
+    };
+  }
+
+  async removeTicketUser(
+    ticketId: number,
+    userId: number,
+    type?: TicketUserType,
+  ): Promise<{ deleted_ids: number[] }> {
+    const rows = await this.client.getSubItems("Ticket", ticketId, "Ticket_User", undefined, {
+      cache: false,
+    });
+    const matches = rows.filter(
+      (r) =>
+        Number(r["users_id"]) === userId &&
+        Number(r["tickets_id"] ?? ticketId) === ticketId &&
+        (type === undefined || Number(r["type"]) === type),
+    );
+    const deletedIds: number[] = [];
+    for (const m of matches) {
+      const linkId = Number(m["id"] ?? 0);
+      if (Number.isInteger(linkId) && linkId > 0) {
+        await this.client.deleteItem("Ticket_User", linkId, true);
+        deletedIds.push(linkId);
+      }
+    }
+    return { deleted_ids: deletedIds };
+  }
+
+  async removeTicketGroup(
+    ticketId: number,
+    groupId: number,
+    type?: TicketUserType,
+  ): Promise<{ deleted_ids: number[] }> {
+    const rows = await this.client.getSubItems("Ticket", ticketId, "Group_Ticket", undefined, {
+      cache: false,
+    });
+    const matches = rows.filter(
+      (r) =>
+        Number(r["groups_id"]) === groupId &&
+        Number(r["tickets_id"] ?? ticketId) === ticketId &&
+        (type === undefined || Number(r["type"]) === type),
+    );
+    const deletedIds: number[] = [];
+    for (const m of matches) {
+      const linkId = Number(m["id"] ?? 0);
+      if (Number.isInteger(linkId) && linkId > 0) {
+        await this.client.deleteItem("Group_Ticket", linkId, true);
+        deletedIds.push(linkId);
+      }
+    }
+    return { deleted_ids: deletedIds };
+  }
+
+  deleteTicket(ticketId: number, purge = false): Promise<unknown> {
+    return this.client.deleteItem("Ticket", ticketId, purge);
+  }
+
   // ===================== HELPEURS DE LIBELLÉS =====================
 
   statusLabel(v: unknown): string {
@@ -1877,5 +2790,11 @@ export class GlpiService {
   }
   taskStateLabel(v: unknown): string {
     return TASK_STATE_LABELS[Number(v)] ?? String(v ?? "—");
+  }
+  validationStatusLabel(v: unknown): string {
+    return VALIDATION_STATUS_LABELS[Number(v)] ?? String(v ?? "—");
+  }
+  ticketLinkTypeLabel(v: unknown): string {
+    return TICKET_LINK_TYPE_LABELS[Number(v)] ?? String(v ?? "—");
   }
 }

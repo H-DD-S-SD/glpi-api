@@ -195,11 +195,61 @@ export const TASK_STATE_LABELS: Record<number, string> = {
 };
 
 /** Statuts de validation (Ticket.global_validation / TicketValidation.status). */
+export enum ValidationStatus {
+  NONE = 1,
+  WAITING = 2,
+  ACCEPTED = 3,
+  REFUSED = 4,
+}
+
 export const VALIDATION_STATUS_LABELS: Record<number, string> = {
   1: "Aucune",
   2: "En attente",
   3: "Accordée",
   4: "Refusée",
+};
+
+/** Types de liens entre tickets (`Ticket_Ticket.link`). */
+export enum TicketLinkType {
+  LINK = 1,
+  DUPLICATE = 2,
+  SON_OF = 3,
+  PARENT_OF = 4,
+}
+
+export const TICKET_LINK_TYPE_LABELS: Record<number, string> = {
+  1: "Lié à",
+  2: "Doublon de",
+  3: "Fils de",
+  4: "Parent de",
+};
+
+/** Statuts Problème ITIL (`Problem.status`). */
+export const PROBLEM_STATUS_LABELS: Record<number, string> = {
+  1: "Nouveau",
+  2: "Assigné",
+  3: "Planifié",
+  4: "En attente",
+  5: "Résolu",
+  6: "Clos",
+  7: "Accepté",
+  8: "En observation",
+};
+
+/** Statuts Changement ITIL (`Change.status`). */
+export const CHANGE_STATUS_LABELS: Record<number, string> = {
+  1: "Nouveau",
+  4: "Évaluation",
+  5: "Résolu",
+  6: "Clos",
+  7: "Accepté",
+  8: "Refusé",
+  9: "Approbation",
+  10: "Qualification",
+  11: "Test",
+  12: "Appliqué",
+  13: "Revue",
+  14: "Annulé",
 };
 
 /** Modes d'authentification d'un compte GLPI (`User.authtype`). */
@@ -289,6 +339,8 @@ export interface SearchCriterion {
 
 export interface TicketSearchOptions {
   query?: string;
+  /** Raccourci multi-utilisateur : filtre automatiquement sur le user_id de la session courante. */
+  mine?: "requester" | "assignee" | "observer";
   statuses?: Array<number | string>;
   types?: Array<number | string>;
   priorities?: number[];
@@ -297,6 +349,7 @@ export interface TicketSearchOptions {
   assignedToUserId?: number;
   assignedToGroupId?: number;
   requesterUserId?: number;
+  observerUserId?: number;
   categoryId?: number;
   entityId?: number;
   dateFrom?: string;
@@ -310,6 +363,21 @@ export interface TicketSearchOptions {
    * Résolution des identifiants en libellés via NameResolver.
    * Actif par défaut — le collecteur d'événements le désactive pour limiter les appels.
    */
+  enrich?: boolean;
+}
+
+export interface ItilSearchOptions {
+  query?: string;
+  statuses?: Array<number | string>;
+  priorities?: number[];
+  urgencies?: number[];
+  impacts?: number[];
+  entityId?: number;
+  dateFrom?: string;
+  dateTo?: string;
+  limit?: number;
+  sort?: string;
+  order?: "ASC" | "DESC";
   enrich?: boolean;
 }
 
@@ -695,4 +763,215 @@ export interface NormalizedInstanceInfo {
     computers: number | null;
     entities: number | null;
   };
+}
+
+export interface NormalizedWhoAmI {
+  user_id: number | null;
+  login: string | null;
+  firstname: string | null;
+  realname: string | null;
+  full_name: string | null;
+  auth_type: LabeledCode | null;
+  default_entity: NamedRef | null;
+  active_profile: {
+    id: number | null;
+    name: string | null;
+    interface: string | null;
+  };
+  active_entities: NamedRef[];
+  profiles: Array<{ id: number; name: string }>;
+  entities: Array<{ id: number; name: string }>;
+  server_time: string | null;
+}
+
+export interface NormalizedTicketLinkedItem {
+  link_id: number;
+  ticket_id: number;
+  itemtype: string;
+  items_id: number;
+  name: string | null;
+  serial: string | null;
+  inventory_number: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedTicketLink {
+  link_id: number;
+  ticket_id: number;
+  linked_ticket_id: number;
+  link_type: LabeledCode;
+  linked_ticket_title: string | null;
+  linked_ticket_status: LabeledCode | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedKnowbaseSummary {
+  id: number;
+  subject: string;
+  is_faq: boolean | null;
+  views: number | null;
+  category: string | null;
+  author: string | null;
+  updated_at: string | null;
+  created_at: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedKnowbaseItem {
+  id: number;
+  subject: string;
+  answer: string;
+  is_faq: boolean;
+  views: number;
+  author: NamedRef | null;
+  begin_date: string | null;
+  end_date: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedItilSummary {
+  id: number;
+  itemtype: "Problem" | "Change";
+  title: string;
+  status: LabeledCode | null;
+  priority: LabeledCode | null;
+  urgency: LabeledCode | null;
+  impact: LabeledCode | null;
+  category: NamedRef | null;
+  entity: NamedRef | null;
+  opened_at: string | null;
+  updated_at: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedProblem {
+  id: number;
+  title: string;
+  content: string;
+  status: LabeledCode;
+  priority: LabeledCode;
+  urgency: LabeledCode;
+  impact: LabeledCode;
+  impact_content: string;
+  cause_content: string;
+  symptom_content: string;
+  category: NamedRef | null;
+  entity: NamedRef | null;
+  recipient: NamedRef | null;
+  last_updater: NamedRef | null;
+  opened_at: string | null;
+  solved_at: string | null;
+  closed_at: string | null;
+  updated_at: string | null;
+  is_deleted: boolean;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedChange {
+  id: number;
+  title: string;
+  content: string;
+  status: LabeledCode;
+  priority: LabeledCode;
+  urgency: LabeledCode;
+  impact: LabeledCode;
+  global_validation: LabeledCode;
+  impact_content: string;
+  control_list_content: string;
+  rollout_plan_content: string;
+  backout_plan_content: string;
+  checklist_content: string;
+  category: NamedRef | null;
+  entity: NamedRef | null;
+  recipient: NamedRef | null;
+  last_updater: NamedRef | null;
+  opened_at: string | null;
+  solved_at: string | null;
+  closed_at: string | null;
+  updated_at: string | null;
+  is_deleted: boolean;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedAsset {
+  id: number;
+  itemtype: string;
+  name: string;
+  serial: string | null;
+  inventory_number: string | null;
+  status: NamedRef | null;
+  type: NamedRef | null;
+  manufacturer: NamedRef | null;
+  model: NamedRef | null;
+  user: NamedRef | null;
+  tech_in_charge: NamedRef | null;
+  group: NamedRef | null;
+  group_tech: NamedRef | null;
+  location: NamedRef | null;
+  entity: NamedRef | null;
+  comment: string | null;
+  updated_at: string | null;
+  is_deleted: boolean;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedInstalledSoftware {
+  link_id: number;
+  software_version_id: number;
+  version_name: string | null;
+  software_id: number | null;
+  software_name: string | null;
+  manufacturer: NamedRef | null;
+  date_install: string | null;
+  is_dynamic: boolean;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedLocationSummary {
+  id: number;
+  name: string;
+  complete_name: string | null;
+  parent: string | null;
+  entity: string | null;
+  building: string | null;
+  room: string | null;
+  town: string | null;
+  postcode: string | null;
+  comment: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedSupplierSummary {
+  id: number;
+  name: string;
+  supplier_type: string | null;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  town: string | null;
+  country: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedContractSummary {
+  id: number;
+  name: string;
+  num: string | null;
+  contract_type: string | null;
+  begin_date: string | null;
+  duration_months: number | null;
+  entity: string | null;
+  comment: string | null;
+  _raw?: Record<string, unknown>;
+}
+
+export interface NormalizedSearchField {
+  id: number;
+  name: string;
+  field: string | null;
+  uid: string | null;
+  table: string | null;
+  datatype: string | null;
 }

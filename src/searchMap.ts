@@ -140,6 +140,12 @@ export class SearchFieldMapper {
     return opt.field ?? opt.uid ?? opt.name ?? null;
   }
 
+  /** Retourne toutes les options de recherche disponibles pour un itemtype GLPI. */
+  async listOptions(itemtype: string): Promise<Array<SearchOption & { id: number }>> {
+    const idx = await this.loader(itemtype);
+    return idx.options;
+  }
+
   invalidate(itemtype?: string): void {
     if (itemtype) this.cache.delete(itemtype);
     else this.cache.clear();
@@ -165,6 +171,9 @@ export const TICKET_FIELD_ALIASES: Record<string, Array<string | number>> = {
   requester: ["Demandeur", "Requester", "users_id_recipient", 4],
   requesters: ["Demandeur", "Requester", "users_id_recipient", 4],
   users_id_recipient: ["Demandeur", "Requester", "users_id_recipient", 4],
+  observer: ["Observateur", "Observer", "users_id_observer", 66],
+  observers: ["Observateur", "Observer", "users_id_observer", 66],
+  users_id_observer: ["Observateur", "Observer", "users_id_observer", 66],
   assignee: ["Technicien", "Attribué à - Technicien", "Assigned to - Technician", "users_id_assign", 5],
   assignees: ["Technicien", "Attribué à - Technicien", "Assigned to - Technician", "users_id_assign", 5],
   technician: ["Technicien", "Attribué à - Technicien", "Assigned to - Technician", "users_id_assign", 5],

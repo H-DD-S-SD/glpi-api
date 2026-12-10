@@ -131,7 +131,7 @@ export class GlpiClient {
   private async initSession(): Promise<void> {
     if (!this.userToken && !(this.username && this.password)) {
       throw new GlpiNotConfiguredError(
-        "Aucun identifiant utilisateur GLPI fourni (définir GLPI_USER_TOKEN, GLPI_USERNAME/GLPI_PASSWORD, ou transmettre la clé user_token via l'en-tête HTTP LibreChat).",
+        "Aucun jeton utilisateur GLPI fourni : transmettez votre clé API personnelle (user_token) dans les en-têtes HTTP ou la configuration du client.",
       );
     }
 

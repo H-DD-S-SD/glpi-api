@@ -1,6 +1,6 @@
 {
   "name": "@pablo/glpi-api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Client TypeScript typé et couche de service normalisée pour l'API REST GLPI (10 et 11 v1) : session, cache, recherche dynamique et résolution de libellés.",
   "type": "module",
   "sideEffects": false,

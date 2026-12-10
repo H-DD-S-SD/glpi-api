@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   GlpiService,
   SolutionApprovalStatus,
+  TicketLinkType,
+  TicketUserType,
+  ValidationStatus,
   formatGlpiLocalDate,
   parseStatusValue,
   parseTypeValue,
@@ -286,4 +289,245 @@ test("GlpiService normalizes tickets, searchTickets multi-status OR, validations
   assert.equal(add1.items[0]?.["status"], 3);
   assert.equal(upd0.itemtype, "Ticket");
   assert.equal(upd0.fields["status"], 6);
+});
+
+test("GlpiService v0.2.0: whoami, mine filter, ticket links/items, KB, Problem, Change, Asset, Software, referentials & writes", async () => {
+  const calls: Array<{ op: string; itemtype?: string; id?: number; payload?: unknown }> = [];
+
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async getFullSession() {
+      return {
+        session: {
+          glpiID: 14,
+          glpiname: "rsavouret",
+          glpifirstname: "Robin",
+          glpirealname: "SAVOURET",
+          glpiauthtype: 1,
+          glpidefault_entity: 0,
+          glpiactiveentities: [0],
+          glpiactiveprofile: { id: 4, name: "Super-Admin", interface: "central" },
+          glpi_currenttime: "2026-04-02 10:00:00",
+        },
+      };
+    },
+    async getMyProfiles() {
+      return { myprofiles: [{ id: 4, name: "Super-Admin" }] };
+    },
+    async getMyEntities() {
+      return { myentities: [{ id: 0, name: "Entité racine" }] };
+    },
+    async listSearchOptions(itemtype: string) {
+      if (itemtype === "Ticket") {
+        return {
+          "1": { name: "Titre", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "4": { name: "Demandeur", field: "users_id_recipient" },
+          "5": { name: "Technicien", field: "users_id_assign" },
+          "66": { name: "Observateur", field: "users_id_observer" },
+          "12": { name: "Statut", field: "status" },
+        };
+      }
+      if (itemtype === "KnowbaseItem") {
+        return {
+          "1": { name: "Sujet", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "7": { name: "Contenu", field: "answer" },
+          "8": { name: "Article de la FAQ", field: "is_faq" },
+          "9": { name: "Vues", field: "view" },
+          "19": { name: "Dernière modification", field: "date_mod" },
+          "70": { name: "Utilisateur", field: "name" },
+          "79": { name: "Catégorie", field: "completename" },
+          "121": { name: "Date de création", field: "date_creation" },
+        };
+      }
+      return {
+        "1": { name: "Nom", field: "name" },
+        "2": { name: "ID", field: "id" },
+        "12": { name: "Statut", field: "status" },
+        "19": { name: "Dernière modification", field: "date_mod" },
+        "80": { name: "Entité", field: "entities_id" },
+      };
+    },
+    async search(itemtype: string, criteria: RawSearchCriterionNode[]) {
+      calls.push({ op: "search", itemtype, payload: criteria });
+      if (itemtype === "KnowbaseItem") {
+        return [{ "2": 5, "1": "Procédure VPN", "8": 1, "9": 42, "79": "Réseau", "70": "rsavouret", "19": "2026-04-01" }];
+      }
+      if (itemtype === "Problem") {
+        return [{ "2": 7, "1": "Instabilité Switch", "12": 2, "80": "Entité racine" }];
+      }
+      if (itemtype === "Change") {
+        return [{ "2": 9, "1": "Migration GLPI 11", "12": 9, "80": "Entité racine" }];
+      }
+      if (itemtype === "Location") {
+        return [{ "2": 3, "1": "Lyon", "80": "Entité racine" }];
+      }
+      if (itemtype === "Supplier") {
+        return [{ "2": 4, "1": "ACME Corp" }];
+      }
+      if (itemtype === "Contract") {
+        return [{ "2": 6, "1": "Maintenance NBD" }];
+      }
+      return [];
+    },
+    async getItem(itemtype: string, id: number) {
+      if (itemtype === "Printer") {
+        return {
+          id,
+          name: "HP-LaserJet-01",
+          serial: "PRT-999",
+          otherserial: "INV-22",
+          states_id: 1,
+          printertypes_id: 2,
+          manufacturers_id: 3,
+          printermodels_id: 4,
+          users_id: 14,
+          entities_id: 0,
+          is_deleted: 0,
+        };
+      }
+      if (itemtype === "State") return { id, name: "En production" };
+      if (itemtype === "PrinterType") return { id, name: "Laser" };
+      if (itemtype === "Manufacturer") return { id, name: "HP" };
+      if (itemtype === "PrinterModel") return { id, name: "M404dn" };
+      if (itemtype === "User") return { id, name: "rsavouret", firstname: "Robin", realname: "SAVOURET" };
+      if (itemtype === "Entity") return { id, name: "Entité racine" };
+      if (itemtype === "Ticket") return { id, name: `Ticket #${id}`, status: 2 };
+      if (itemtype === "SoftwareVersion") return { id, name: "130.0", softwares_id: 50 };
+      if (itemtype === "Software") return { id, name: "Firefox", manufacturers_id: 3 };
+      if (itemtype === "KnowbaseItem") {
+        return { id, name: "Procédure VPN", answer: "<p>Ouvrir <b>WireGuard</b></p>", is_faq: 1, view: 42, users_id: 14 };
+      }
+      if (itemtype === "Problem") {
+        return { id, name: "Instabilité Switch", content: "<p>Pertes paquets</p>", status: 2, priority: 4, urgency: 3, impact: 4, causecontent: "<p>Firmware</p>", entities_id: 0 };
+      }
+      if (itemtype === "Change") {
+        return { id, name: "Migration GLPI 11", content: "<p>Upgrade</p>", status: 9, priority: 4, urgency: 3, impact: 4, global_validation: 2, rolloutplancontent: "<p>Backup puis upgrade</p>", entities_id: 0 };
+      }
+      return { id, name: `${itemtype}#${id}` };
+    },
+    async getSubItems(itemtype: string, id: number, subitemtype: string) {
+      if (itemtype === "Ticket" && subitemtype === "Item_Ticket") {
+        return [{ id: 81, tickets_id: id, itemtype: "Printer", items_id: 12 }];
+      }
+      if (itemtype === "Ticket" && subitemtype === "Ticket_Ticket") {
+        return [{ id: 91, tickets_id_1: id, tickets_id_2: 202, link: TicketLinkType.DUPLICATE }];
+      }
+      if (itemtype === "Computer" && subitemtype === "Item_SoftwareVersion") {
+        return [{ id: 701, softwareversions_id: 60, date_install: "2026-01-10", is_dynamic: 1 }];
+      }
+      if (itemtype === "Ticket" && subitemtype === "Ticket_User") {
+        return [{ id: 501, tickets_id: id, users_id: 14, type: TicketUserType.ASSIGNEE }];
+      }
+      if (itemtype === "Ticket" && subitemtype === "Group_Ticket") {
+        return [{ id: 601, tickets_id: id, groups_id: 8, type: TicketUserType.ASSIGNEE }];
+      }
+      return [];
+    },
+    async addItem(itemtype: string, items: Array<Record<string, unknown>>) {
+      calls.push({ op: "add", itemtype, payload: items });
+      return [{ id: 777 }];
+    },
+    async updateItem(itemtype: string, id: number, fields: Record<string, unknown>) {
+      calls.push({ op: "update", itemtype, id, payload: fields });
+      return { id, ok: true };
+    },
+    async deleteItem(itemtype: string, id: number, purge: boolean) {
+      calls.push({ op: "delete", itemtype, id, payload: { purge } });
+      return { id, purged: purge };
+    },
+    async uploadDocument(name: string, filename: string, content: Uint8Array, mimeType: string) {
+      calls.push({ op: "upload", payload: { name, filename, size: content.length, mimeType } });
+      return { id: 888 };
+    },
+  } as unknown as GlpiClient;
+
+  const svc = new GlpiService(fakeClient);
+
+  // whoami
+  const me = await svc.whoami();
+  assert.equal(me.user_id, 14);
+  assert.equal(me.full_name, "Robin SAVOURET");
+  assert.equal(me.active_profile.name, "Super-Admin");
+
+  // searchTickets with mine: "assignee"
+  await svc.searchTickets({ mine: "assignee" });
+  const mineSearch = calls.find((c) => c.op === "search" && c.itemtype === "Ticket");
+  assert.ok(mineSearch);
+  assert.deepEqual(mineSearch.payload, [{ field: 5, searchtype: "equals", value: "14", link: undefined }]);
+
+  // linked items & linked tickets
+  const linkedItems = await svc.getTicketLinkedItems(101);
+  assert.equal(linkedItems[0]?.name, "HP-LaserJet-01");
+  assert.equal(linkedItems[0]?.serial, "PRT-999");
+
+  const linkedTickets = await svc.getTicketLinks(101);
+  assert.equal(linkedTickets[0]?.linked_ticket_id, 202);
+  assert.deepEqual(linkedTickets[0]?.link_type, { id: 2, label: "Doublon de" });
+
+  // KB
+  const kbList = await svc.searchKnowbase({ query: "VPN", faqOnly: true });
+  assert.equal(kbList[0]?.subject, "Procédure VPN");
+  assert.equal(kbList[0]?.is_faq, true);
+  const kbItem = await svc.getKnowbaseItem(5);
+  assert.equal(kbItem.answer, "Ouvrir WireGuard");
+
+  // Problem & Change
+  const probs = await svc.searchProblems({ query: "Switch" });
+  assert.equal(probs[0]?.status?.label, "Assigné");
+  const prob = await svc.getProblem(7);
+  assert.equal(prob.cause_content, "Firmware");
+
+  const chgs = await svc.searchChanges({ query: "GLPI" });
+  assert.equal(chgs[0]?.status?.label, "Approbation");
+  const chg = await svc.getChange(9);
+  assert.equal(chg.rollout_plan_content, "Backup puis upgrade");
+
+  // Generic getAsset & getComputerSoftware
+  const printer = await svc.getAsset("Printer", 12);
+  assert.equal(printer.itemtype, "Printer");
+  assert.equal(printer.manufacturer?.name, "HP");
+  assert.equal(printer.model?.name, "M404dn");
+  const sw = await svc.getComputerSoftware(1);
+  assert.equal(sw[0]?.software_name, "Firefox");
+  assert.equal(sw[0]?.version_name, "130.0");
+
+  // Referentials & search options
+  assert.equal((await svc.searchLocations("Lyon"))[0]?.name, "Lyon");
+  assert.equal((await svc.searchSuppliers("ACME"))[0]?.name, "ACME Corp");
+  assert.equal((await svc.searchContracts("NBD"))[0]?.name, "Maintenance NBD");
+  const fields = await svc.getSearchOptions("Ticket", "statut");
+  assert.equal(fields[0]?.id, 12);
+
+  // New write methods
+  await svc.updateFollowup(10, { content: "Corrigé", is_private: true });
+  await svc.updateTask(20, { state: 2 });
+  await svc.addValidation(101, 14, "Valider svp");
+  await svc.updateValidation(30, ValidationStatus.ACCEPTED, "OK");
+  await svc.linkTicketItem(101, "Printer", 12);
+  await svc.unlinkTicketItem(81);
+  await svc.linkTickets(101, 202, TicketLinkType.DUPLICATE);
+  const docRes = await svc.uploadTicketDocument(101, {
+    filename: "log.txt",
+    contentBase64: Buffer.from("hello").toString("base64"),
+    mimeType: "text/plain",
+  });
+  assert.equal(docRes.document_id, 888);
+  assert.equal(docRes.link_id, 777);
+
+  const remUser = await svc.removeTicketUser(101, 14, TicketUserType.ASSIGNEE);
+  assert.deepEqual(remUser.deleted_ids, [501]);
+  const remGroup = await svc.removeTicketGroup(101, 8, TicketUserType.ASSIGNEE);
+  assert.deepEqual(remGroup.deleted_ids, [601]);
+  await svc.deleteTicket(101, true);
+
+  assert.ok(calls.some((c) => c.op === "delete" && c.itemtype === "Ticket" && c.id === 101));
 });
