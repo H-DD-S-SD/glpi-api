@@ -98,6 +98,20 @@ export function parseStatusValue(v: number | string): number | null {
   return null;
 }
 
+/**
+ * Développe les alias de groupes de statuts (`open` → 1..4, `closed` → 5..6)
+ * et les valeurs unitaires (codes ou noms). Les valeurs inconnues sont ignorées.
+ */
+export function expandStatusAlias(v: number | string): number[] {
+  if (typeof v === "string") {
+    const key = norm(v.trim());
+    if (["open", "ouvert", "ouverts", "ouvertes", "en_cours"].includes(key)) return [1, 2, 3, 4];
+    if (["closed", "clos", "close", "cloture", "clotures", "ferme", "fermes"].includes(key)) return [5, 6];
+  }
+  const n = parseStatusValue(v);
+  return n === null ? [] : [n];
+}
+
 /** Convertit un type numérique ou nominal ("incident", "request", "demande") en code GLPI 1..2. */
 export function parseTypeValue(v: number | string): number | null {
   if (typeof v === "number") return Number.isInteger(v) && v >= 1 && v <= 2 ? v : null;
@@ -450,7 +464,7 @@ export class GlpiService {
       }
     }
     if (opts.statuses?.length) {
-      const parsed = opts.statuses.map(parseStatusValue).filter((n): n is number => n !== null);
+      const parsed = [...new Set(opts.statuses.flatMap((v) => expandStatusAlias(v)))];
       const f = await resolveTicketField("status");
       if (f !== null && parsed.length > 0) nodes.push(this.buildMultiEqualsNode(f, parsed, nextLink()));
     }
@@ -483,6 +497,21 @@ export class GlpiService {
       if (opts.mine === "assignee" && !assignedToUserId) assignedToUserId = me;
       else if (opts.mine === "requester" && !requesterUserId) requesterUserId = me;
       else if (opts.mine === "observer" && !observerUserId) observerUserId = me;
+      else if (opts.mine === "any") {
+        // Un seul appel pour « tous rôles confondus » : OR assigné / demandeur / observateur.
+        const [fAssign, fRequester, fObserver] = await Promise.all([
+          resolveTicketField("users_id_assign"),
+          resolveTicketField("users_id_recipient"),
+          resolveTicketField("users_id_observer"),
+        ]);
+        const crit: RawSearchCriterionNode[] = [];
+        for (const f of [fAssign, fRequester, fObserver]) {
+          if (f === null) continue;
+          crit.push({ field: f, searchtype: "equals", value: String(me), link: crit.length > 0 ? "OR" : undefined });
+        }
+        if (crit.length === 1) nodes.push({ ...crit[0]!, link: nextLink() });
+        else if (crit.length > 1) nodes.push({ link: nextLink(), criteria: crit });
+      }
     }
 
     if (assignedToUserId) {

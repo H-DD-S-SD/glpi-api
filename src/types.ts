@@ -342,7 +342,7 @@ export interface TicketSearchOptions {
   /** Portée de `query` : titre seul (défaut), description seule, ou les deux (OR). */
   queryIn?: "title" | "description" | "both";
   /** Raccourci multi-utilisateur : filtre automatiquement sur le user_id de la session courante. */
-  mine?: "requester" | "assignee" | "observer";
+  mine?: "requester" | "assignee" | "observer" | "any";
   statuses?: Array<number | string>;
   types?: Array<number | string>;
   priorities?: number[];

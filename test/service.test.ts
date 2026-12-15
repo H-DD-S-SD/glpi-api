@@ -805,3 +805,64 @@ test("GlpiService.addValidation : GLPI 12 avec GLPI_VERSION=10 envoie itemtype_t
   await svc10.addValidation(1, 2);
   assert.equal(added10.at(-1)!["itemtype_target"], undefined);
 });
+
+test("GlpiService.searchTicketsPage : mine='any' (OR des 3 rôles) et statuses 'open'/'closed'", async () => {
+  const captured: RawSearchCriterionNode[][] = [];
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/apirest.php",
+    version: "10",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions(itemtype: string) {
+      if (itemtype === "Ticket") {
+        return {
+          "1": { name: "Titre", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "4": { name: "Demandeur", field: "users_id_recipient" },
+          "5": { name: "Assigné", field: "users_id_assign" },
+          "6": { name: "Observateur", field: "users_id_observer" },
+          "12": { name: "Statut", field: "status" },
+          "19": { name: "Dernière modification", field: "date_mod" },
+        };
+      }
+      return {
+        "1": { name: "Identifiant", field: "name" },
+        "2": { name: "ID", field: "id" },
+        "9": { name: "Nom de famille", field: "realname" },
+        "34": { name: "Prénom", field: "firstname" },
+      };
+    },
+    async getItem() {
+      return { id: 15, name: "pablo", realname: "Agent", firstname: "Pablo" };
+    },
+    async getFullSession() {
+      return { session: { glpiID: 15 } };
+    },
+    async searchWithMeta(_it: string, criteria: RawSearchCriterionNode[]) {
+      captured.push(criteria);
+      return { data: [], totalcount: 0, count: 0 };
+    },
+  } as unknown as GlpiClient;
+  const svc = new GlpiService(fakeClient);
+  await svc.searchTicketsPage({ mine: "any", limit: 5 });
+  const tree = captured.at(-1)!;
+  const group = tree[0] as { criteria?: Array<{ field: number; link?: string; value: string }> };
+  assert.ok(group.criteria && group.criteria.length === 3);
+  assert.deepEqual(group.criteria!.map((c) => c.field), [5, 4, 6]);
+  assert.equal(group.criteria![1]!.link, "OR");
+  assert.equal(group.criteria![0]!.value, "15");
+
+  await svc.searchTicketsPage({ statuses: ["open"], limit: 5 });
+  const stat = captured.at(-1)!;
+  const sGroup = stat[0] as { criteria?: Array<{ value: string }> };
+  assert.deepEqual(sGroup.criteria!.map((c) => c.value).sort(), ["1", "2", "3", "4"]);
+
+  await svc.searchTicketsPage({ statuses: ["closed"], limit: 5 });
+  const sClosed = captured.at(-1)!;
+  const cGroup = sClosed[0] as { criteria?: Array<{ value: string }> };
+  assert.deepEqual(cGroup.criteria!.map((c) => c.value).sort(), ["5", "6"]);
+});
