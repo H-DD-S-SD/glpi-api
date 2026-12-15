@@ -182,6 +182,41 @@ export class GlpiService {
     );
   }
 
+  private serverVersionMajorCache: Promise<number | null> | null = null;
+
+  /**
+   * Version majeure du serveur GLPI (ex. 12 pour "12.0.0"), lue via la config
+   * GLPI et mise en cache pour la durée du service. `client.version` n'est que
+   * la valeur de configuration (et pilote apiPrefix), pas la version serveur.
+   */
+  private async serverVersionMajor(): Promise<number | null> {
+    this.serverVersionMajorCache ??= (async () => {
+      try {
+        const cfg = await this.client.getGlpiConfig();
+        const glpi = (cfg["cfg_glpi"] as Record<string, unknown> | undefined) ?? {};
+        const v = glpi["version"];
+        if (v !== undefined && v !== null) {
+          const m = String(v).match(/^(\d+)/);
+          if (m) return Number(m[1]);
+        }
+      } catch {
+        /* best effort */
+      }
+      try {
+        const rows = await this.client.getAllItems("Config");
+        const row = rows.find((r) => r["name"] === "version");
+        if (row) {
+          const m = String(row["value"] ?? "").match(/^(\d+)/);
+          if (m) return Number(m[1]);
+        }
+      } catch {
+        /* best effort */
+      }
+      return null;
+    })();
+    return this.serverVersionMajorCache;
+  }
+
   private clampLimit(limit?: number): number {
     const raw = limit ?? this.options.defaultLimit;
     return Math.min(this.options.maxLimit, Math.max(1, Math.trunc(raw)));
@@ -2696,7 +2731,7 @@ export class GlpiService {
     return this.client.updateItem("TicketTask", taskId, fields);
   }
 
-  addValidation(
+  async addValidation(
     ticketId: number,
     validatorUserId: number,
     commentSubmission = "",
@@ -2706,8 +2741,11 @@ export class GlpiService {
       users_id_validate: validatorUserId,
       comment_submission: commentSubmission,
     };
-    // GLPI 11 attend la cible générique (itemtype_target/items_id_target).
-    if (String(this.client.version ?? "") === "11") {
+    // GLPI >= 11 (dont 12) attend la cible générique ; la version serveur prime
+    // sur la valeur de configuration GLPI_VERSION (qui pilote apiPrefix).
+    const major = await this.serverVersionMajor();
+    const configMajor = Number(String(this.client.version ?? "10").match(/^(\d+)/)?.[1] ?? 10);
+    if ((major ?? configMajor) >= 11) {
       item["itemtype_target"] = "User";
       item["items_id_target"] = validatorUserId;
     }

@@ -760,3 +760,48 @@ test("GlpiService.getValidation : fiche unique d'une validation (GLPI 11, itemty
   assert.equal(v.ticket_id, 52);
   assert.equal(v.validator?.id, 12);
 });
+
+test("GlpiService.addValidation : GLPI 12 avec GLPI_VERSION=10 envoie itemtype_target (version serveur)", async () => {
+  const added: Array<Record<string, unknown>> = [];
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/apirest.php",
+    version: "10",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async getGlpiConfig() {
+      return { cfg_glpi: { version: "12.0.0" } };
+    },
+    async getAllItems() {
+      return [];
+    },
+    async addItem(_itemtype: string, items: Array<Record<string, unknown>>) {
+      added.push(...items);
+      return [{ id: 1 }];
+    },
+  } as unknown as GlpiClient;
+  const svc = new GlpiService(fakeClient);
+  await svc.addValidation(6574, 587, "[TEST]");
+  const sent = added.at(-1)!;
+  assert.equal(sent["itemtype_target"], "User");
+  assert.equal(sent["items_id_target"], 587);
+
+  // GLPI 10 réel : pas de champs génériques
+  const added10: Array<Record<string, unknown>> = [];
+  const fake10 = {
+    ...fakeClient,
+    async getGlpiConfig() {
+      return { cfg_glpi: { version: "10.0.17" } };
+    },
+    async addItem(_itemtype: string, items: Array<Record<string, unknown>>) {
+      added10.push(...items);
+      return [{ id: 2 }];
+    },
+  } as unknown as GlpiClient;
+  const svc10 = new GlpiService(fake10);
+  await svc10.addValidation(1, 2);
+  assert.equal(added10.at(-1)!["itemtype_target"], undefined);
+});
