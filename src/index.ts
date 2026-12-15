@@ -55,6 +55,7 @@ export {
   type SearchMetaResponse,
   type SearchCriterion,
   type TicketSearchOptions,
+  type TicketSearchPage,
   type ItilSearchOptions,
   type NormalizedTicketSummary,
   type NormalizedTicket,

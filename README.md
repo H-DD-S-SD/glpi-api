@@ -11,7 +11,7 @@ Extrait de [GLPIA](https://forgejo.home.lab/pablo/GLPIA) afin d'être réutilisa
 - **`NameResolver` & `stripHtml`** : résolution et mise en cache des clés étrangères GLPI en libellés humains (`login (Prénom NOM)`, chemins complets d'entités/catégories) et nettoyage HTML → texte.
 - **`GlpiService`** : façade métier typée renvoyant des objets normalisés, lisibles par un humain ou un LLM (aucune colonne numérique brute `"1"`, `"4"`, `"5"`, `"12"` ; tous les statuts/priorités/urgences/impacts/types/actions traduits en `{ id, label }`).
   - **Session & identité** : `whoami`, `getInstanceInfo`.
-  - **Tickets** : `searchTickets` (avec filtre `mine`), `getTicket`, `getFollowups`, `getTasks`, `getSolutions`, `getDocuments`, `getValidations`, `getTimeline`, `getHistory`, `getTicketLinkedItems`, `getTicketLinks`, `createTicket`, `updateTicket`, `addFollowup`, `updateFollowup`, `addTask`, `updateTask`, `addSolution`, `addValidation`, `updateValidation`, `assignTicketUsers`, `assignTicketGroups`, `removeTicketUser`, `removeTicketGroup`, `linkTicketItem`, `unlinkTicketItem`, `linkTickets`, `uploadTicketDocument`, `deleteTicket`.
+  - **Tickets** : `searchTickets` (avec filtre `mine`), `searchTicketsPage` (`{ tickets, totalcount, has_more }`, `offset`, tri par défaut `date_mod DESC`), `getTicket`, `getFollowups`, `getTasks`, `getSolutions`, `getDocuments`, `getValidations`, `getTimeline`, `getHistory`, `getTicketLinkedItems`, `getTicketLinks`, `createTicket`, `updateTicket`, `addFollowup`, `updateFollowup`, `addTask`, `updateTask`, `addSolution`, `addValidation`, `updateValidation`, `assignTicketUsers`, `assignTicketGroups`, `removeTicketUser`, `removeTicketGroup`, `linkTicketItem`, `unlinkTicketItem`, `linkTickets`, `uploadTicketDocument`, `deleteTicket`.
   - **ITIL & Base de connaissances** : `searchKnowbase`, `getKnowbaseItem`, `searchProblems`, `getProblem`, `searchChanges`, `getChange`.
   - **Parc & Référentiels** : `searchAssets`, `getAsset`, `getComputer`, `getComputerSoftware`, `getAssetInfo`, `getUserConsumables`, `searchUsers`, `getUser`, `searchGroups`, `getGroup`, `searchEntities`, `searchCategories`, `searchLocations`, `searchSuppliers`, `searchContracts`, `getSearchOptions`.
 
@@ -50,6 +50,9 @@ const glpi = new GlpiService(client, {
 });
 
 const tickets = await glpi.searchTickets({ statuses: ["new", "assigned"], limit: 10 });
+// Pagination avec métadonnées : tri par défaut date_mod DESC
+const page = await glpi.searchTicketsPage({ limit: 10, offset: 0 });
+// page = { tickets, totalcount, has_more }
 const ticket = await glpi.getTicket(1);
 await client.killSession();
 ```

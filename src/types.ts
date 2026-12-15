@@ -356,6 +356,8 @@ export interface TicketSearchOptions {
   dateTo?: string;
   dateSince?: string;
   limit?: number;
+  /** Décalage de pagination (nombre de tickets à ignorer avant `limit`). */
+  offset?: number;
   sort?: string;
   order?: "ASC" | "DESC";
   criteria?: SearchCriterion[];
@@ -398,6 +400,15 @@ export interface NormalizedTicketSummary {
   opened_at: string | null;
   updated_at: string | null;
   _raw?: Record<string, unknown>;
+}
+
+/** Page de résultats de recherche de tickets avec métadonnées de pagination. */
+export interface TicketSearchPage {
+  tickets: NormalizedTicketSummary[];
+  /** Nombre total de tickets correspondant aux critères (indépendant de `limit`). */
+  totalcount: number;
+  /** Vrai s'il reste des tickets au-delà de la page courante. */
+  has_more: boolean;
 }
 
 /** Réponse normalisée d'un ticket complet (`getTicket`). */

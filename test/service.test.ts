@@ -209,6 +209,15 @@ test("GlpiService normalizes tickets, searchTickets multi-status OR, validations
       return { id, updated: true };
     },
   } as unknown as GlpiClient;
+  const fakeSearch = (fakeClient as unknown as { search: (...a: unknown[]) => Promise<unknown[]> }).search;
+  (fakeClient as unknown as Record<string, unknown>).searchWithMeta = async (
+    itemtype: string,
+    criteria: RawSearchCriterionNode[],
+    opts?: { forcedisplay?: number[] },
+  ) => {
+    const data = await fakeSearch(itemtype, criteria, opts);
+    return { data, totalcount: data.length, count: data.length };
+  };
 
   const svc = new GlpiService(fakeClient);
 
@@ -449,6 +458,14 @@ test("GlpiService v0.2.0: whoami, mine filter, ticket links/items, KB, Problem, 
       return { id: 888 };
     },
   } as unknown as GlpiClient;
+  const fakeSearch2 = (fakeClient as unknown as { search: (...a: unknown[]) => Promise<unknown[]> }).search;
+  (fakeClient as unknown as Record<string, unknown>).searchWithMeta = async (
+    itemtype: string,
+    criteria: RawSearchCriterionNode[],
+  ) => {
+    const data = await fakeSearch2(itemtype, criteria);
+    return { data, totalcount: data.length, count: data.length };
+  };
 
   const svc = new GlpiService(fakeClient);
 
@@ -530,4 +547,98 @@ test("GlpiService v0.2.0: whoami, mine filter, ticket links/items, KB, Problem, 
   await svc.deleteTicket(101, true);
 
   assert.ok(calls.some((c) => c.op === "delete" && c.itemtype === "Ticket" && c.id === 101));
+});
+
+test("GlpiService.searchTicketsPage: default sort date_mod DESC, totals, offset and explicit sort override", async () => {
+  const searches: Array<{ range?: string; sort?: number; order?: string }> = [];
+  let total = 61;
+  let failOnRange = false;
+
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions() {
+      return {
+        "1": { name: "Titre", field: "name" },
+        "2": { name: "ID", field: "id" },
+        "3": { name: "Priorité", field: "priority" },
+        "4": { name: "Demandeur", field: "users_id_recipient" },
+        "5": { name: "Attribué à - Technicien", field: "users_id_assign" },
+        "7": { name: "Catégorie", field: "itilcategories_id" },
+        "8": { name: "Attribué à - Groupe", field: "groups_id_assign" },
+        "10": { name: "Urgence", field: "urgency" },
+        "11": { name: "Impact", field: "impact" },
+        "12": { name: "Statut", field: "status" },
+        "14": { name: "Type", field: "type" },
+        "15": { name: "Date d'ouverture", field: "date" },
+        "19": { name: "Dernière modification", field: "date_mod" },
+        "80": { name: "Entité", field: "entities_id" },
+      };
+    },
+    async searchWithMeta(
+      _itemtype: string,
+      _criteria: RawSearchCriterionNode[],
+      opts?: { range?: string; sort?: number; order?: string },
+    ) {
+      searches.push({ range: opts?.range, sort: opts?.sort, order: opts?.order });
+      if (failOnRange && !String(opts?.range ?? "").startsWith("0-")) {
+        throw new Error("400: range out of bounds");
+      }
+      const [from, to] = String(opts?.range ?? "0-4").split("-").map(Number) as [number, number];
+      const startId = from + 1;
+      const rows = [];
+      for (let id = startId; id <= startId + (to - from); id++) {
+        rows.push({ "2": id, "1": `Ticket ${id}`, "12": 2, "14": 1, "19": "2026-12-14 10:00:00" });
+      }
+      return { data: rows, totalcount: total, count: rows.length };
+    },
+  } as unknown as GlpiClient;
+
+  const svc = new GlpiService(fakeClient);
+
+  // Tri par défaut : date_mod (19), DESC — pas id ASC.
+  const page = await svc.searchTicketsPage({ limit: 5 });
+  assert.equal(page.tickets.length, 5);
+  assert.equal(page.totalcount, 61);
+  assert.equal(page.has_more, true);
+  assert.equal(searches.at(-1)?.sort, 19);
+  assert.equal(searches.at(-1)?.order, "DESC");
+  assert.equal(searches.at(-1)?.range, "0-4");
+
+  // has_more false quand tout tient dans la page.
+  total = 3;
+  const shortPage = await svc.searchTicketsPage({ limit: 5 });
+  assert.equal(shortPage.totalcount, 3);
+  assert.equal(shortPage.has_more, false);
+
+  // Surcharge explicite : sort: "id" reste respecté, order explicite prioritaire.
+  total = 61;
+  await svc.searchTicketsPage({ limit: 5, sort: "id", order: "ASC" });
+  assert.equal(searches.at(-1)?.sort, 2);
+  assert.equal(searches.at(-1)?.order, "ASC");
+
+  // Offset : range décalé et has_more calculé depuis offset + taille.
+  const offPage = await svc.searchTicketsPage({ limit: 5, offset: 60 });
+  assert.equal(searches.at(-1)?.range, "60-64");
+  assert.equal(offPage.tickets.length, 5);
+  assert.equal(offPage.has_more, false);
+
+  // offset >= totalcount : GLPI renvoie une erreur de range → page vide propre.
+  failOnRange = true;
+  const emptyPage = await svc.searchTicketsPage({ limit: 5, offset: 999 });
+  assert.deepEqual(emptyPage.tickets, []);
+  assert.equal(emptyPage.totalcount, 61);
+  assert.equal(emptyPage.has_more, false);
+
+  // searchTickets() reste un tableau, via le même chemin.
+  failOnRange = false;
+  const arr = await svc.searchTickets({ limit: 5 });
+  assert.ok(Array.isArray(arr));
+  assert.equal(arr.length, 5);
 });

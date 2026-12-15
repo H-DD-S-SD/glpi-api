@@ -63,6 +63,7 @@ import {
   type SearchCriterion,
   type SearchLink,
   type TicketSearchOptions,
+  type TicketSearchPage,
 } from "./types.js";
 
 /** Formate une date ISO (ou déjà locale) en format GLPI local `YYYY-MM-DD HH:MM:SS`. */
@@ -356,6 +357,15 @@ export class GlpiService {
   }
 
   async searchTickets(opts: TicketSearchOptions = {}): Promise<NormalizedTicketSummary[]> {
+    return (await this.searchTicketsPage(opts)).tickets;
+  }
+
+  /**
+   * Recherche de tickets avec métadonnées de pagination (`totalcount`, `has_more`).
+   * Tri par défaut : `date_mod DESC` (les tickets récemment modifiés d'abord).
+   * `sort`/`order` explicites restent prioritaires. `limit` est plafonné par `maxLimit`.
+   */
+  async searchTicketsPage(opts: TicketSearchOptions = {}): Promise<TicketSearchPage> {
     const resolveTicketField = (name: string | number): Promise<number | null> => {
       if (typeof name === "number") return Promise.resolve(name);
       const candidates = TICKET_FIELD_ALIASES[name.toLowerCase()];
@@ -504,17 +514,36 @@ export class GlpiService {
       dateModCol,
     ].filter((n): n is number => n !== null);
 
-    const sortId = opts.sort ? await resolveTicketField(opts.sort) : undefined;
+    // Tri par défaut : dernière modification décroissante (GLPI trie par id ASC sinon).
+    const sortId = await resolveTicketField(opts.sort ?? "date_mod");
     const limit = this.clampLimit(opts.limit);
-    const rows = await this.client.search("Ticket", nodes, {
-      forcedisplay,
-      range: `0-${limit - 1}`,
-      sort: sortId ?? undefined,
-      order: opts.order ?? "DESC",
-    });
-
+    const offset = Math.max(0, Math.trunc(opts.offset ?? 0));
     const enrich = opts.enrich !== false;
-    return Promise.all(
+
+    let rows: Array<Record<string, unknown>>;
+    let totalcount: number;
+    try {
+      const page = await this.client.searchWithMeta("Ticket", nodes, {
+        forcedisplay,
+        range: `${offset}-${offset + limit - 1}`,
+        sort: sortId ?? undefined,
+        order: opts.order ?? "DESC",
+      });
+      rows = page.data;
+      totalcount = page.totalcount;
+    } catch (err) {
+      // GLPI renvoie une erreur de range quand offset dépasse le total : page vide propre.
+      if (offset === 0) throw err;
+      const probe = await this.client.searchWithMeta("Ticket", nodes, {
+        forcedisplay: idCol !== null ? [idCol] : [],
+        range: "0-0",
+        sort: sortId ?? undefined,
+        order: opts.order ?? "DESC",
+      });
+      return { tickets: [], totalcount: probe.totalcount, has_more: false };
+    }
+
+    const tickets = await Promise.all(
       rows.map(async (row) => {
         const [category, entity, requesters, assignees, assignedGroups] = await Promise.all([
           this.resolveSearchRef("ITILCategory", this.col(row, categoryCol, "itilcategories_id"), enrich),
@@ -545,6 +574,7 @@ export class GlpiService {
         );
       }),
     );
+    return { tickets, totalcount, has_more: totalcount > offset + tickets.length };
   }
 
   async getFollowups(ticketId: number, enrich = true): Promise<NormalizedFollowup[]> {
