@@ -515,7 +515,10 @@ export class GlpiService {
     ].filter((n): n is number => n !== null);
 
     // Tri par défaut : dernière modification décroissante (GLPI trie par id ASC sinon).
-    const sortId = await resolveTicketField(opts.sort ?? "date_mod");
+    // Un champ de tri inconnu retombe sur date_mod au lieu de repasser en id ASC.
+    let sortId = await resolveTicketField(opts.sort ?? "date_mod");
+    const sortFallback = opts.sort !== undefined && sortId === null;
+    if (sortFallback) sortId = await resolveTicketField("date_mod");
     const limit = this.clampLimit(opts.limit);
     const offset = Math.max(0, Math.trunc(opts.offset ?? 0));
     const enrich = opts.enrich !== false;

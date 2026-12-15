@@ -636,6 +636,11 @@ test("GlpiService.searchTicketsPage: default sort date_mod DESC, totals, offset 
   assert.equal(emptyPage.totalcount, 61);
   assert.equal(emptyPage.has_more, false);
 
+  // Un champ de tri inconnu retombe sur date_mod DESC (pas de retour à id ASC).
+  await svc.searchTicketsPage({ limit: 5, sort: "nimportequoi" });
+  assert.equal(searches.at(-1)?.sort, 19);
+  assert.equal(searches.at(-1)?.order, "DESC");
+
   // searchTickets() reste un tableau, via le même chemin.
   failOnRange = false;
   const arr = await svc.searchTickets({ limit: 5 });
