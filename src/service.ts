@@ -733,35 +733,42 @@ export class GlpiService {
   async getValidations(ticketId: number): Promise<NormalizedValidation[]> {
     // GLPI expose `TicketValidation` (pas `Ticket_Validation`, qui renvoie HTTP 400).
     const rows = await this.client.getSubItems("Ticket", ticketId, "TicketValidation");
-    return Promise.all(
-      rows.map(async (r) => {
-        // GLPI 11 : la cible est portée par itemtype_target/items_id_target et
-        // users_id_validate reste à 0 ; GLPI 10 n'a que users_id_validate.
-        const validatorId =
-          Number(r["users_id_validate"] ?? 0) > 0
-            ? Number(r["users_id_validate"])
-            : r["itemtype_target"] === "User" && Number(r["items_id_target"] ?? 0) > 0
-              ? Number(r["items_id_target"])
-              : null;
-        const [requester, validator] = await Promise.all([
-          this.resolver.resolveRef("User", r["users_id"]),
-          validatorId !== null ? this.resolver.resolveRef("User", validatorId) : Promise.resolve(null),
-        ]);
-        return this.maybeRaw<NormalizedValidation>(
-          {
-            id: Number(r["id"] ?? 0),
-            ticket_id: Number(r["tickets_id"] ?? ticketId),
-            submission_date: strOrNull(r["submission_date"]),
-            validation_date: strOrNull(r["validation_date"]),
-            requester,
-            validator,
-            status: labeledRequired(r["status"], VALIDATION_STATUS_LABELS, 2),
-            comment_submission: this.formatContent(r["comment_submission"]),
-            comment_validation: this.formatContent(r["comment_validation"]),
-          },
-          r,
-        );
-      }),
+    return Promise.all(rows.map((r) => this.normalizeValidation(r, ticketId)));
+  }
+
+  /** Fiche d'une validation unique (TicketValidation) par son id. */
+  async getValidation(validationId: number): Promise<NormalizedValidation> {
+    const raw = await this.client.getItem("TicketValidation", validationId);
+    const row = Array.isArray(raw) ? (raw[0] as Record<string, unknown>) : (raw as Record<string, unknown>);
+    return this.normalizeValidation(row, Number(row["tickets_id"] ?? 0));
+  }
+
+  private async normalizeValidation(r: Record<string, unknown>, ticketId: number): Promise<NormalizedValidation> {
+    // GLPI 11 : la cible est portée par itemtype_target/items_id_target et
+    // users_id_validate reste à 0 ; GLPI 10 n'a que users_id_validate.
+    const validatorId =
+      Number(r["users_id_validate"] ?? 0) > 0
+        ? Number(r["users_id_validate"])
+        : r["itemtype_target"] === "User" && Number(r["items_id_target"] ?? 0) > 0
+          ? Number(r["items_id_target"])
+          : null;
+    const [requester, validator] = await Promise.all([
+      this.resolver.resolveRef("User", r["users_id"]),
+      validatorId !== null ? this.resolver.resolveRef("User", validatorId) : Promise.resolve(null),
+    ]);
+    return this.maybeRaw<NormalizedValidation>(
+      {
+        id: Number(r["id"] ?? 0),
+        ticket_id: Number(r["tickets_id"] ?? ticketId),
+        submission_date: strOrNull(r["submission_date"]),
+        validation_date: strOrNull(r["validation_date"]),
+        requester,
+        validator,
+        status: labeledRequired(r["status"], VALIDATION_STATUS_LABELS, 2),
+        comment_submission: this.formatContent(r["comment_submission"]),
+        comment_validation: this.formatContent(r["comment_validation"]),
+      },
+      r,
     );
   }
 

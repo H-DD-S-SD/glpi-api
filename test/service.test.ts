@@ -725,3 +725,38 @@ test("GlpiService.getValidations : GLPI 11 lit le valideur dans itemtype_target/
   const v = (await svc.getValidations(52))[0]!;
   assert.equal(v.validator?.id, 12);
 });
+
+test("GlpiService.getValidation : fiche unique d'une validation (GLPI 11, itemtype_target)", async () => {
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions() {
+      return { "1": { name: "Identifiant", field: "name" }, "2": { name: "ID", field: "id" } };
+    },
+    async getItem(itemtype: string, id: number) {
+      if (itemtype === "TicketValidation") {
+        return {
+          id,
+          tickets_id: 52,
+          users_id: 15,
+          users_id_validate: 0,
+          itemtype_target: "User",
+          items_id_target: 12,
+          status: 2,
+        };
+      }
+      return { id, name: "k.leroy", firstname: "Kevin", realname: "LEROY" };
+    },
+  } as unknown as GlpiClient;
+  const svc = new GlpiService(fakeClient);
+  const v = await svc.getValidation(3);
+  assert.equal(v.id, 3);
+  assert.equal(v.ticket_id, 52);
+  assert.equal(v.validator?.id, 12);
+});
