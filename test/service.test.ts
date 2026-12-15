@@ -676,7 +676,7 @@ test("GlpiService.searchTicketsPage : queryIn both cherche dans le titre OU la d
     },
   } as unknown as GlpiClient;
   const svc = new GlpiService(fakeClient);
-  await svc.searchTicketsPage({ query: "carlovers", queryIn: "both", limit: 5 });
+  await svc.searchTicketsPage({ query: "vpn-seul", queryIn: "both", limit: 5 });
   const tree = captured.at(-1)!;
   const group = tree[0] as { criteria?: RawSearchCriterionNode[] };
   assert.ok(group.criteria && group.criteria.length === 2, "groupe OR titre + description attendu");
@@ -685,7 +685,7 @@ test("GlpiService.searchTicketsPage : queryIn both cherche dans le titre OU la d
   assert.equal((group.criteria![1] as { link?: string }).link, "OR");
 
   // queryIn description seule : pas de critère titre
-  await svc.searchTicketsPage({ query: "carlovers", queryIn: "description", limit: 5 });
+  await svc.searchTicketsPage({ query: "vpn-seul", queryIn: "description", limit: 5 });
   const tree2 = captured.at(-1)!;
   assert.equal(tree2.length, 1);
   assert.equal((tree2[0] as { field: number }).field, 21);
