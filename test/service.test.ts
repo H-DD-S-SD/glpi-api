@@ -647,3 +647,46 @@ test("GlpiService.searchTicketsPage: default sort date_mod DESC, totals, offset 
   assert.ok(Array.isArray(arr));
   assert.equal(arr.length, 5);
 });
+
+test("GlpiService.searchTicketsPage : queryIn both cherche dans le titre OU la description", async () => {
+  const captured: RawSearchCriterionNode[][] = [];
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions(itemtype: string) {
+      if (itemtype === "Ticket") {
+        return {
+          "1": { name: "Titre", field: "name" },
+          "2": { name: "ID", field: "id" },
+          "21": { name: "Description", field: "content" },
+          "19": { name: "Dernière modification", field: "date_mod" },
+        };
+      }
+      return { "1": { name: "Nom", field: "name" }, "2": { name: "ID", field: "id" } };
+    },
+    async searchWithMeta(_it: string, criteria: RawSearchCriterionNode[]) {
+      captured.push(criteria);
+      return { data: [], totalcount: 0, count: 0 };
+    },
+  } as unknown as GlpiClient;
+  const svc = new GlpiService(fakeClient);
+  await svc.searchTicketsPage({ query: "carlovers", queryIn: "both", limit: 5 });
+  const tree = captured.at(-1)!;
+  const group = tree[0] as { criteria?: RawSearchCriterionNode[] };
+  assert.ok(group.criteria && group.criteria.length === 2, "groupe OR titre + description attendu");
+  assert.equal((group.criteria![0] as { field: number }).field, 1);
+  assert.equal((group.criteria![1] as { field: number }).field, 21);
+  assert.equal((group.criteria![1] as { link?: string }).link, "OR");
+
+  // queryIn description seule : pas de critère titre
+  await svc.searchTicketsPage({ query: "carlovers", queryIn: "description", limit: 5 });
+  const tree2 = captured.at(-1)!;
+  assert.equal(tree2.length, 1);
+  assert.equal((tree2[0] as { field: number }).field, 21);
+});

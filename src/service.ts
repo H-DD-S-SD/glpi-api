@@ -389,8 +389,30 @@ export class GlpiService {
     }
 
     if (opts.query) {
-      const f = await resolveTicketField("name");
-      if (f !== null) nodes.push({ field: f, searchtype: "contains", value: opts.query, link: nextLink() });
+      const mode = opts.queryIn ?? "title";
+      const nameField = await resolveTicketField("name");
+      const descField = mode === "title" ? null : await resolveTicketField("content");
+      if (mode === "title") {
+        if (nameField !== null) {
+          nodes.push({ field: nameField, searchtype: "contains", value: opts.query, link: nextLink() });
+        }
+      } else {
+        const crit: RawSearchCriterionNode[] = [];
+        if (nameField !== null && mode !== "description") {
+          crit.push({ field: nameField, searchtype: "contains", value: opts.query });
+        }
+        if (descField !== null) {
+          crit.push({
+            field: descField,
+            searchtype: "contains",
+            value: opts.query,
+            link: crit.length > 0 ? "OR" : undefined,
+          });
+        }
+        const link = nextLink();
+        if (crit.length === 1) nodes.push({ ...crit[0]!, link });
+        else if (crit.length > 1) nodes.push({ link, criteria: crit });
+      }
     }
     if (opts.statuses?.length) {
       const parsed = opts.statuses.map(parseStatusValue).filter((n): n is number => n !== null);
