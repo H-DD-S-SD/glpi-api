@@ -690,3 +690,38 @@ test("GlpiService.searchTicketsPage : queryIn both cherche dans le titre OU la d
   assert.equal(tree2.length, 1);
   assert.equal((tree2[0] as { field: number }).field, 21);
 });
+
+test("GlpiService.getValidations : GLPI 11 lit le valideur dans itemtype_target/items_id_target", async () => {
+  const fakeClient = {
+    url: "https://glpi.test",
+    apiPrefix: "/api.php/v1",
+    version: "11",
+    authMode: "session",
+    verifyTls: true,
+    configured: true,
+    hasAppToken: true,
+    hasUserToken: true,
+    async listSearchOptions() {
+      return { "1": { name: "Identifiant", field: "name" }, "2": { name: "ID", field: "id" } };
+    },
+    async getItem(itemtype: string, id: number) {
+      return { id, name: itemtype === "User" ? "k.leroy" : "x", firstname: "Kevin", realname: "LEROY" };
+    },
+    async getSubItems() {
+      return [
+        {
+          id: 3,
+          tickets_id: 52,
+          users_id: 15,
+          users_id_validate: 0,
+          itemtype_target: "User",
+          items_id_target: 12,
+          status: 2,
+        },
+      ];
+    },
+  } as unknown as GlpiClient;
+  const svc = new GlpiService(fakeClient);
+  const v = (await svc.getValidations(52))[0]!;
+  assert.equal(v.validator?.id, 12);
+});

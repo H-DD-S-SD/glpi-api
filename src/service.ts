@@ -735,9 +735,17 @@ export class GlpiService {
     const rows = await this.client.getSubItems("Ticket", ticketId, "TicketValidation");
     return Promise.all(
       rows.map(async (r) => {
+        // GLPI 11 : la cible est portée par itemtype_target/items_id_target et
+        // users_id_validate reste à 0 ; GLPI 10 n'a que users_id_validate.
+        const validatorId =
+          Number(r["users_id_validate"] ?? 0) > 0
+            ? Number(r["users_id_validate"])
+            : r["itemtype_target"] === "User" && Number(r["items_id_target"] ?? 0) > 0
+              ? Number(r["items_id_target"])
+              : null;
         const [requester, validator] = await Promise.all([
           this.resolver.resolveRef("User", r["users_id"]),
-          this.resolver.resolveRef("User", r["users_id_validate"]),
+          validatorId !== null ? this.resolver.resolveRef("User", validatorId) : Promise.resolve(null),
         ]);
         return this.maybeRaw<NormalizedValidation>(
           {
@@ -2686,13 +2694,17 @@ export class GlpiService {
     validatorUserId: number,
     commentSubmission = "",
   ): Promise<Array<{ id: number; message?: string }>> {
-    return this.client.addItem("TicketValidation", [
-      {
-        tickets_id: ticketId,
-        users_id_validate: validatorUserId,
-        comment_submission: commentSubmission,
-      },
-    ]);
+    const item: Record<string, unknown> = {
+      tickets_id: ticketId,
+      users_id_validate: validatorUserId,
+      comment_submission: commentSubmission,
+    };
+    // GLPI 11 attend la cible générique (itemtype_target/items_id_target).
+    if (String(this.client.version ?? "") === "11") {
+      item["itemtype_target"] = "User";
+      item["items_id_target"] = validatorUserId;
+    }
+    return this.client.addItem("TicketValidation", [item]);
   }
 
   updateValidation(
